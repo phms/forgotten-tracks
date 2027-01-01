@@ -14,13 +14,22 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 #log { white-space: pre-wrap; font-size: .8rem; opacity: .8; }
 details { border: 1px solid #8884; border-radius: 10px; padding: .6rem 1rem; margin: 1rem 0; }
 summary { cursor: pointer; font-weight: 600; }
-.range { position: relative; height: 2rem; margin-top: .5rem; }
-.range input[type=range] { position: absolute; inset: 0; width: 100%; margin: 0; background: none; pointer-events: none; -webkit-appearance: none; appearance: none; }
-.range input[type=range]::-webkit-slider-runnable-track { height: 6px; background: #8884; border-radius: 3px; }
-.range input[type=range]::-moz-range-track { height: 6px; background: #8884; border-radius: 3px; }
-.range input[type=range]::-webkit-slider-thumb { pointer-events: auto; -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: #e33; cursor: pointer; }
-.range input[type=range]::-moz-range-thumb { pointer-events: auto; width: 18px; height: 18px; border: 0; border-radius: 50%; background: #e33; cursor: pointer; }
-.range-labels { display: flex; justify-content: space-between; font-size: .9rem; margin-bottom: .5rem; }
+/* Um controle por linha, sem sobreposição: no Firefox para Android dois range sobrepostos
+   com pointer-events só no "thumb" não respondem bem ao toque. */
+.slider { margin: .8rem 0; }
+.slider label { display: block; margin: 0 0 .2rem; }
+.slider-row { display: flex; align-items: center; gap: .4rem; }
+.slider-row .step { margin: 0; min-width: 44px; min-height: 44px; font-size: 1.3rem; line-height: 1; padding: 0; }
+.slider input[type=range] {
+  flex: 1; min-width: 0; height: 44px; margin: 0; background: transparent;
+  touch-action: pan-y; /* arrastar na horizontal move o controle; na vertical rola a página */
+  -webkit-appearance: none; appearance: none;
+}
+.slider input[type=range]::-webkit-slider-runnable-track { height: 8px; background: #8886; border-radius: 4px; }
+.slider input[type=range]::-moz-range-track { height: 8px; background: #8886; border-radius: 4px; }
+.slider input[type=range]::-moz-range-progress { height: 8px; background: #e33a; border-radius: 4px; }
+.slider input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -10px; border-radius: 50%; background: #e33; border: 2px solid #fff; cursor: pointer; }
+.slider input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: #e33; border: 2px solid #fff; cursor: pointer; }
 .tracks { padding-left: 1.5rem; }
 .tracks li { margin: .5rem 0; }
 .tracks .meta { font-size: .85rem; opacity: .7; }

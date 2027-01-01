@@ -2,28 +2,32 @@
 
 Gerador de playlists no YouTube Music com músicas que você não escuta faz muito tempo, a partir do seu histórico no ListenBrainz.
 
-Um app web que roda **só no navegador**. Você entra com a sua conta do ListenBrainz, escolhe um período num slider e o app mostra as 10 músicas que você mais ouviu nesse período e não ouviu nenhuma vez do fim do período até hoje. Depois você entra no Google e ele cria uma playlist privada no YouTube Music com elas.
+Um app web que roda **só no navegador**. Você entra com a sua conta do ListenBrainz, escolhe um período por mês e ano e o app mostra as 10 músicas que você mais ouviu nesse período e não ouviu nenhuma vez do fim do período até hoje. Depois você entra no Google e ele cria uma playlist privada no YouTube Music com elas.
 
 Endereço (GitHub Pages): https://phms.github.io/forgotten-tracks/
 
-Não há servidor nem banco de dados. O nome da conta do ListenBrainz fica só no `localStorage` do navegador de quem usa, e o histórico lido fica só na memória da aba. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
+Não há servidor nem banco de dados. O nome da conta do ListenBrainz fica no `localStorage` e o histórico lido fica no IndexedDB do navegador de quem usa, separado por conta. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
 
 ## Como funciona
 
 1. **Conta:** as escutas no ListenBrainz são públicas, então basta o nome da conta. O botão **Entrar com MusicBrainz** (OAuth2 com PKCE, escopo `profile`) só serve para descobrir esse nome sem digitar; sem ele, o app pede o usuário.
-2. **Período:** o slider vai do dia da primeira escuta do usuário até hoje. A primeira escuta vem do campo `oldest_listen_ts` de `GET /1/user/{usuário}/listens`; se ele não vier, o app pede `min_ts=0&count=1`.
-3. **Leitura do histórico (`listenbrainz.js`):** lê `GET /1/user/{usuário}/listens?max_ts=…&count=1000` do presente até o início do período, 1000 escutas por chamada, no máximo uma chamada por segundo (pedido da API), esperando quando recebe 429 ou quando `X-RateLimit-Remaining` acaba. A tela mostra quantas escutas já leu e até que data. Um histórico de 100 mil escutas leva perto de 2 minutos. O que já foi lido fica na memória: mudar o período para mais tarde não lê de novo, e para mais cedo lê só o que falta.
-4. **Seleção (`selection.js`):** conta as escutas de cada música dentro do período (do início do primeiro dia ao fim do último) e descarta qualquer música com pelo menos uma escuta depois do fim do período. Ordena por número de escutas e, no empate, pela escuta mais recente dentro do período. Fica com as 10 primeiras.
-5. **Mesma música, grafias diferentes:** duas escutas contam como a mesma música quando têm o mesmo `recording_mbid` do MusicBrainz, ou quando artista e título batem depois de normalizar: sem acentos, minúsculas, sem pontuação, sem "The" no começo, "&" igual a "and", sem participações ("feat.", "ft.") e sem marcas de edição como "Remastered 2011", "Mono", "Radio Edit" ou "Deluxe". Versões "Live", "Acoustic" ou remixes continuam separados, porque costumam ser outra gravação. A lista mostra a grafia mais usada.
-6. **Playlist:** cria uma playlist privada "Forgotten Tracks: (início) a (fim)" e, para cada música, busca o primeiro vídeo de música no YouTube (`search.list`) e adiciona (`playlistItems.insert`). Músicas não encontradas são listadas na tela.
+2. **Período (`period.js`):** dois controles, um para o início e outro para o fim, andam de mês em mês, do mês da primeira escuta até o mês atual, com botões ‹ › para ajustar um mês por vez. O início é o primeiro dia do mês escolhido (00:00) e o fim é o último dia do mês (23:59:59), ou agora se for o mês atual, sempre no fuso do navegador. Os controles ficam em linhas separadas, com área de toque de 44 px, porque dois controles sobrepostos não respondiam bem ao toque no Firefox para Android. A primeira escuta vem do campo `oldest_listen_ts` de `GET /1/user/{usuário}/listens`; se ele não vier, o app pede `min_ts=0&count=1`.
+3. **Leitura do histórico (`listenbrainz.js`):** lê `GET /1/user/{usuário}/listens?max_ts=…&count=1000` do presente até o início do período, 1000 escutas por chamada, no máximo uma chamada por segundo (pedido da API), esperando quando recebe 429 ou quando `X-RateLimit-Remaining` acaba. A tela mostra quantas escutas já leu e até que data. Um histórico de 100 mil escutas leva perto de 2 minutos na primeira vez.
+4. **Histórico guardado (`history.js`):** o que foi lido fica no IndexedDB do navegador, por conta do ListenBrainz, como um trecho contínuo de escutas lido por completo. Nas visitas seguintes o app só chama a API para:
+   - as escutas novas desde a última visita;
+   - o trecho que falta, se o período começar antes do que já foi lido.
+   Uma leitura cancelada no meio guarda só até onde foi lida de verdade, e a próxima continua dali. Antes de usar o que está guardado, o app compara o total de escutas da conta (`GET /1/user/{usuário}/listen-count`) com o esperado; se não bater (por exemplo, uma importação trouxe escutas antigas), descarta o guardado e lê de novo. Se o navegador não deixar guardar (janela anônima, sem espaço), o app segue funcionando com o histórico só na memória da aba. O botão **Apagar histórico guardado** limpa a conta atual.
+5. **Seleção (`selection.js`):** conta as escutas de cada música dentro do período e descarta qualquer música com pelo menos uma escuta depois do fim do período. Ordena por número de escutas e, no empate, pela escuta mais recente dentro do período. Fica com as 10 primeiras.
+6. **Mesma música, grafias diferentes:** duas escutas contam como a mesma música quando têm o mesmo `recording_mbid` do MusicBrainz, ou quando artista e título batem depois de normalizar: sem acentos, minúsculas, sem pontuação, sem "The" no começo, "&" igual a "and", sem participações ("feat.", "ft.") e sem marcas de edição como "Remastered 2011", "Mono", "Radio Edit" ou "Deluxe". Versões "Live", "Acoustic" ou remixes continuam separados, porque costumam ser outra gravação. A lista mostra a grafia mais usada.
+7. **Playlist:** cria uma playlist privada "Forgotten Tracks: (início) a (fim)" e, para cada música, busca o primeiro vídeo de música no YouTube (`search.list`) e adiciona (`playlistItems.insert`). Músicas não encontradas são listadas na tela.
 
 ### Cota da YouTube Data API
 A cota padrão é de 10.000 unidades por dia. Cada busca custa 100, criar a playlist 50 e cada música adicionada 50: uma playlist de 10 músicas gasta cerca de **1.550 unidades**, então dá para criar umas 6 por dia.
 
 ## Testes
-A seleção e a leitura paginada têm testes com dados de exemplo (Node 18 ou mais novo):
+A seleção, a leitura paginada, o histórico guardado e os limites de mês têm testes com dados de exemplo (Node 18 ou mais novo):
 ```bash
-node --test tests/*.test.cjs
+TZ=America/Sao_Paulo node --test tests/*.test.cjs
 ```
 
 A página tem uma Content-Security-Policy que só permite scripts do próprio site e do login do Google, e só conversa com o ListenBrainz, o MusicBrainz e as APIs do Google.
@@ -57,10 +61,10 @@ A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist 
 
 ## Uso
 1. **Entrar com MusicBrainz** (ou digite o usuário do ListenBrainz).
-2. Ajuste o período no slider e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
+2. Escolha o mês de início e o de fim e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
 3. Confira as 10 músicas, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
 
-**Apagar dados deste navegador** limpa o usuário e a configuração local e revoga o token do Google.
+**Apagar dados deste navegador** limpa o usuário, a configuração local e todo o histórico guardado, e revoga o token do Google.
 
 ## Rodar na sua máquina
 ```bash
@@ -71,6 +75,5 @@ python3 -m http.server 8000
 Abra http://localhost:8000. Abrir o `index.html` direto do disco (`file://`) não funciona com os logins.
 
 ## Próximos passos
-- Guardar o histórico lido no navegador (IndexedDB) para não ler tudo de novo a cada visita.
 - Deixar escolher quantas músicas entram na playlist.
 - Reaproveitar uma playlist existente em vez de criar uma nova a cada vez.

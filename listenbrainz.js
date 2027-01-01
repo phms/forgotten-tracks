@@ -43,15 +43,17 @@
     /**
      * Lê as escutas com fromTs <= listened_at < toTs, da mais nova para a mais antiga.
      * onProgress({ count, oldestTs }) é chamado a cada página.
+     * onPage(listens, coveredFromTs) recebe cada página; depois dela, todas as escutas em
+     * [coveredFromTs, toTs) já foram entregues. Serve para guardar leituras interrompidas.
      */
-    async function listensBetween(user, fromTs, toTs, { onProgress, signal } = {}) {
+    async function listensBetween(user, fromTs, toTs, { onProgress, onPage, signal } = {}) {
       const u = encodeURIComponent(user);
       const out = [];
       let maxTs = toTs;
       for (;;) {
         const d = await get(`/user/${u}/listens?max_ts=${maxTs}&count=${PAGE}`, signal);
         const page = d.payload?.listens || [];
-        if (!page.length) break;
+        if (!page.length) { onPage?.([], fromTs); break; }
         const oldest = Math.min(...page.map((l) => l.listened_at));
         let keep = page;
         let nextMax = oldest;
@@ -61,12 +63,12 @@
           keep = page.filter((l) => l.listened_at !== oldest);
           nextMax = oldest + 1;
         }
-        let reachedStart = false;
-        for (const l of keep) {
-          if (l.listened_at >= fromTs) out.push(l); else reachedStart = true;
-        }
+        const inRange = keep.filter((l) => l.listened_at >= fromTs);
+        out.push(...inRange);
+        const done = inRange.length < keep.length || oldest < fromTs || page.length < PAGE;
+        onPage?.(inRange, done ? fromTs : nextMax);
         onProgress?.({ count: out.length, oldestTs: oldest });
-        if (reachedStart || oldest < fromTs || page.length < PAGE) break;
+        if (done) break;
         maxTs = nextMax;
       }
       return out;

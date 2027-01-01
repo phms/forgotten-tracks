@@ -16,13 +16,15 @@ const $ = (id) => document.getElementById(id);
 const state = {
   accessToken: null, tokenClient: null,
   oldestTs: null,           // primeira escuta do usuário (segundos)
-  cache: null,              // { user, fromTs, listens } escutas já lidas de fromTs até agora
   tracks: [],               // resultado da análise
   range: null,              // { startTs, endTs } da análise mostrada
   abort: null,
 };
 const lbClient = ListenBrainz.createClient();
-const DAY = 86400;
+// Histórico guardado no navegador (IndexedDB); se não der para guardar, fica só na memória da aba.
+const historyStore = ForgottenHistory.resilientStore(ForgottenHistory.indexedDbStore(), {
+  onFallback: (e) => log(`Não consegui guardar o histórico neste navegador (${e.message}). Ele fica só enquanto a aba estiver aberta.`),
+});
 
 function log(msg) {
   const time = new Date().toLocaleTimeString();
@@ -119,7 +121,6 @@ function useUsername() {
 
 function resetAnalysis() {
   state.oldestTs = null;
-  state.cache = null;
   state.tracks = [];
   state.range = null;
   $('tracks').hidden = true;
@@ -137,32 +138,39 @@ function logout() {
 
 // ---------- Período ----------
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
-const startOfDay = (ts) => { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0); return Math.floor(d.getTime() / 1000); };
 
-// Os sliders andam em dias, do dia da primeira escuta até hoje.
-function dayToStartTs(day) { return startOfDay(state.oldestTs) + day * DAY; }
-function dayToEndTs(day) { return dayToStartTs(day) + DAY - 1; }
+// Os controles andam em meses, do mês da primeira escuta até o mês atual (period.js).
+function months() {
+  return ForgottenPeriod.createMonths(state.oldestTs, Math.floor(Date.now() / 1000));
+}
 
 function setupSliders() {
-  const totalDays = Math.max(0, Math.round((startOfDay(Date.now() / 1000) - startOfDay(state.oldestTs)) / DAY));
+  const p = months();
   for (const id of ['startRange', 'endRange']) {
     $(id).min = 0;
-    $(id).max = totalDays;
+    $(id).max = p.last;
     $(id).step = 1;
   }
-  $('startRange').value = 0;
-  $('endRange').value = Math.max(0, totalDays - 365); // padrão: até um ano atrás
+  const d = p.defaults();
+  $('startRange').value = d.start;
+  $('endRange').value = d.end;
   updateSliderLabels();
 }
 
 function updateSliderLabels(ev) {
+  const p = months();
   let a = Number($('startRange').value);
   let b = Number($('endRange').value);
-  if (a > b) { // não deixa um passar do outro
+  if (a > b) { // o início não passa do fim
     if (ev?.target?.id === 'startRange') $('startRange').value = a = b; else $('endRange').value = b = a;
   }
-  $('startLabel').textContent = fmtDate(dayToStartTs(a));
-  $('endLabel').textContent = fmtDate(dayToEndTs(b));
+  $('startLabel').textContent = p.label(a);
+  $('endLabel').textContent = b === p.last ? `${p.label(b)} (até hoje)` : p.label(b);
+}
+
+function periodTs() {
+  const p = months();
+  return { startTs: p.startTs(Number($('startRange').value)), endTs: p.endTs(Number($('endRange').value)) };
 }
 
 async function loadOldest() {
@@ -175,44 +183,67 @@ async function loadOldest() {
   }
   setupSliders();
   $('progress').textContent = `Sua primeira escuta é de ${fmtDate(state.oldestTs)}.`;
+  showCacheInfo(await historyStore.load(user.name).catch(() => null));
   updateUi();
 }
 
 // ---------- Análise ----------
 // Lê as escutas do início do período até agora (o que vem depois do fim também importa: tira músicas).
-// Guarda o que já leu, para mudar o período sem ler tudo de novo.
+// O histórico fica guardado no navegador; a API só é chamada para os trechos que ainda não foram lidos.
 async function listensFrom(fromTs, signal) {
   const user = loadUser().name;
-  const nowTs = Math.floor(Date.now() / 1000) + 60;
-  let cache = state.cache && state.cache.user === user ? state.cache : null;
-  const progress = ({ count, oldestTs }) => {
-    const total = count + (cache ? cache.listens.length : 0);
-    $('progress').textContent = `Lendo seu histórico: ${total.toLocaleString('pt-BR')} escutas lidas, já em ${fmtDate(oldestTs)}...`;
-  };
-  if (!cache) {
-    const listens = await lbClient.listensBetween(user, fromTs, nowTs, { onProgress: progress, signal });
-    cache = { user, fromTs, listens };
-  } else if (fromTs < cache.fromTs) {
-    const older = await lbClient.listensBetween(user, fromTs, cache.fromTs, { onProgress: progress, signal });
-    cache = { user, fromTs, listens: cache.listens.concat(older) };
+  const nowTs = Math.floor(Date.now() / 1000);
+  let totalCount;
+  try {
+    const c = await lbClient.get(`/user/${encodeURIComponent(user)}/listen-count`, signal);
+    if (typeof c.payload?.count === 'number') totalCount = c.payload.count;
+  } catch (e) {
+    if (signal?.aborted) throw e;
   }
-  state.cache = cache;
-  return cache.listens.filter((l) => l.listened_at >= fromTs);
+  const result = await ForgottenHistory.ensureHistory({
+    user, fromTs, nowTs, totalCount, signal,
+    client: lbClient,
+    store: historyStore,
+    onProgress: ({ phase, count, oldestTs }) => {
+      $('progress').textContent = phase === 'newer'
+        ? `Buscando escutas novas desde a última visita: ${count.toLocaleString('pt-BR')}...`
+        : `Lendo seu histórico: ${count.toLocaleString('pt-BR')} escutas novas lidas, já em ${fmtDate(oldestTs)}...`;
+    },
+  });
+  if (result.reset) log('Seu histórico no ListenBrainz mudou (importação ou exclusão), então li tudo de novo.');
+  const read = result.calls.newer + result.calls.older;
+  log(read ? `Li ${read} ${read === 1 ? 'página' : 'páginas'} da API; o resto veio do histórico guardado.` : 'Tudo veio do histórico guardado, sem chamar a API.');
+  showCacheInfo(result.record);
+  return result.listens;
+}
+
+function showCacheInfo(rec) {
+  const where = historyStore.kind === 'indexeddb' ? 'guardado neste navegador' : 'só nesta aba (o navegador não deixou guardar)';
+  $('cacheInfo').textContent = rec && rec.listens.length
+    ? `Histórico ${where}: ${rec.listens.length.toLocaleString('pt-BR')} escutas, de ${fmtDate(rec.fromTs)} até ${fmtDate(rec.toTs)}.`
+    : '';
+  $('forgetHistory').hidden = !(rec && rec.listens.length);
+}
+
+async function forgetHistory() {
+  const user = loadUser();
+  if (user) await historyStore.clear(user.name);
+  $('cacheInfo').textContent = '';
+  $('forgetHistory').hidden = true;
+  log('Histórico guardado apagado deste navegador. A próxima análise lê tudo de novo.');
 }
 
 async function analyze() {
-  const startTs = dayToStartTs(Number($('startRange').value));
-  const endTs = dayToEndTs(Number($('endRange').value));
+  const { startTs, endTs } = periodTs();
   state.abort = new AbortController();
   $('cancel').hidden = false;
   updateUi();
   try {
-    const raw = await listensFrom(startTs, state.abort.signal);
-    const listens = raw.map(ForgottenSelection.fromListenBrainz);
+    const listens = await listensFrom(startTs, state.abort.signal);
     state.tracks = ForgottenSelection.selectForgotten(listens, startTs, endTs, 10);
     state.range = { startTs, endTs };
     const inWindow = listens.filter((l) => l.ts <= endTs).length;
-    $('progress').textContent = `${listens.length.toLocaleString('pt-BR')} escutas lidas, ${inWindow.toLocaleString('pt-BR')} no período.` +
+    $('progress').textContent = `${listens.length.toLocaleString('pt-BR')} escutas desde o início do período, ${inWindow.toLocaleString('pt-BR')} dentro dele.` +
       (state.tracks.length ? '' : ' Nenhuma música do período ficou sem ser ouvida depois dele.');
     renderTracks();
     $('result').hidden = true;
@@ -353,6 +384,7 @@ function updateUi() {
   $('periodBox').hidden = !user;
   $('analyze').disabled = busy || !state.oldestTs;
   $('startRange').disabled = $('endRange').disabled = busy || !state.oldestTs;
+  document.querySelectorAll('button.step').forEach((b) => { b.disabled = busy || !state.oldestTs; });
   $('playlistBox').hidden = !state.tracks.length;
   $('googleLogin').textContent = state.accessToken ? 'Conectado ao Google' : 'Entrar com Google';
   $('createPlaylist').disabled = !(state.accessToken && state.tracks.length);
@@ -374,9 +406,12 @@ function clearAll() {
   if (state.accessToken && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.accessToken, () => {});
   state.accessToken = null;
   state.tokenClient = null;
+  historyStore.clearAll().catch(() => {});
+  $('cacheInfo').textContent = '';
+  $('forgetHistory').hidden = true;
   resetAnalysis();
   updateUi();
-  log('Dados apagados deste navegador e acesso ao Google revogado.');
+  log('Dados e histórico guardado apagados deste navegador, e acesso ao Google revogado.');
 }
 
 async function init() {
@@ -395,8 +430,14 @@ async function init() {
   $('lbLogout').addEventListener('click', logout);
   $('startRange').addEventListener('input', updateSliderLabels);
   $('endRange').addEventListener('input', updateSliderLabels);
+  document.querySelectorAll('button.step').forEach((btn) => btn.addEventListener('click', () => {
+    const input = $(btn.dataset.target);
+    input.value = Math.min(Number(input.max), Math.max(0, Number(input.value) + Number(btn.dataset.delta)));
+    updateSliderLabels({ target: input });
+  }));
   $('analyze').addEventListener('click', guard(analyze));
   $('cancel').addEventListener('click', () => state.abort?.abort());
+  $('forgetHistory').addEventListener('click', guard(forgetHistory));
   $('googleLogin').addEventListener('click', guard(async () => {
     getTokenClient().requestAccessToken();
   }));

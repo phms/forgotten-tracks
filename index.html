@@ -30,17 +30,26 @@
     <section id="periodBox" hidden>
       <h2>2. Período</h2>
       <p class="hint">Escolha o período a analisar. Entram as músicas mais ouvidas nele que você não ouviu nenhuma vez do fim do período até hoje.</p>
-      <div class="range">
-        <input id="startRange" type="range" aria-label="Início do período">
-        <input id="endRange" type="range" aria-label="Fim do período">
+      <div class="slider">
+        <label for="startRange">Início: <strong id="startLabel"></strong></label>
+        <div class="slider-row">
+          <button type="button" class="step" data-target="startRange" data-delta="-1" aria-label="Início um mês antes">‹</button>
+          <input id="startRange" type="range" step="1">
+          <button type="button" class="step" data-target="startRange" data-delta="1" aria-label="Início um mês depois">›</button>
+        </div>
       </div>
-      <div class="range-labels">
-        <span>De <strong id="startLabel"></strong></span>
-        <span>até <strong id="endLabel"></strong></span>
+      <div class="slider">
+        <label for="endRange">Fim: <strong id="endLabel"></strong></label>
+        <div class="slider-row">
+          <button type="button" class="step" data-target="endRange" data-delta="-1" aria-label="Fim um mês antes">‹</button>
+          <input id="endRange" type="range" step="1">
+          <button type="button" class="step" data-target="endRange" data-delta="1" aria-label="Fim um mês depois">›</button>
+        </div>
       </div>
       <button id="analyze">Encontrar músicas esquecidas</button>
       <button id="cancel" class="secondary" hidden>Cancelar</button>
       <p id="progress" class="hint" aria-live="polite"></p>
+      <p class="hint"><span id="cacheInfo"></span> <button id="forgetHistory" class="secondary" hidden>Apagar histórico guardado</button></p>
       <ol id="tracks" class="tracks" hidden></ol>
     </section>
 
@@ -67,6 +76,8 @@
   <script src="config.js"></script>
   <script src="selection.js"></script>
   <script src="listenbrainz.js"></script>
+  <script src="history.js"></script>
+  <script src="period.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
