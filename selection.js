@@ -73,7 +73,10 @@
       else if (l.ts >= startTs) {
         s.plays += 1;
         if (l.ts > s.lastInWindow) s.lastInWindow = l.ts;
-        const v = `${l.artist}\u0000${l.title}`;
+        // grafia = artista + título como foram registrados (espaços sobrando não contam;
+        // álbum e identificadores do MusicBrainz também não)
+        const tidy = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+        const v = `${tidy(l.artist)}\u0000${tidy(l.title)}`;
         s.variants.set(v, (s.variants.get(v) || 0) + 1);
         if (!s.listen.recordingMbid && l.recordingMbid) s.listen = l;
       }
@@ -83,16 +86,18 @@
       .sort((a, b) => b.plays - a.plays || b.lastInWindow - a.lastInWindow)
       .slice(0, limit)
       .map((s) => {
-        // mostra a grafia mais usada; no empate, a mais curta (costuma ser a sem "Remastered")
-        const [artist, title] = [...s.variants.entries()]
-          .sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0].split('\u0000');
+        // grafias da mais usada para a menos usada; no empate, a mais curta (costuma ser a sem "Remastered")
+        const variants = [...s.variants.entries()]
+          .sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)
+          .map(([key, plays]) => { const [artist, title] = key.split('\u0000'); return { artist, title, plays }; });
         return {
-          artist, title,
+          artist: variants[0].artist, title: variants[0].title,
           album: s.listen.album || '',
           releaseMbid: s.listen.releaseMbid || '',
           plays: s.plays,
           lastPlayed: s.lastInWindow,
-          spellings: s.variants.size,
+          spellings: variants.length,
+          variants,
         };
       });
   }

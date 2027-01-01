@@ -37,8 +37,12 @@ function demoClient() {
   let t = now - 6 * 365 * 86400;
   for (let i = 0; t < now; i++) {
     t += 3600 * (3 + (i % 7));
-    const [artist, title] = songs[(i * 7 + Math.floor(i / 50)) % songs.length];
-    const stopAt = now - ((songs.findIndex((x) => x[1] === title) % 6) * 300 * 86400);
+    let [artist, title] = songs[(i * 7 + Math.floor(i / 50)) % songs.length];
+    // algumas grafias diferentes da mesma música, como vêm de players diferentes
+    if (title === 'Let It Be' && i % 3 === 1) title = 'Let It Be - Remastered 2009';
+    if (title === 'Let It Be' && i % 3 === 2) artist = 'Beatles';
+    if (title === 'Teardrop' && i % 4 === 0) title = 'Teardrop (feat. Elizabeth Fraser)';
+    const stopAt = now - ((songs.findIndex((x) => title.startsWith(x[1])) % 6) * 300 * 86400);
     if (t > stopAt) continue; // cada música para de tocar numa época
     listens.push({ listened_at: t, track_metadata: { artist_name: artist, track_name: title } });
   }
@@ -294,12 +298,36 @@ function renderTracks() {
     strong.textContent = t.title;
     const meta = document.createElement('div');
     meta.className = 'meta';
-    meta.textContent = `${t.plays} ${t.plays === 1 ? 'escuta' : 'escutas'} no período · última em ${fmtDate(t.lastPlayed)}` +
-      (t.spellings > 1 ? ` · ${t.spellings} grafias juntadas` : '');
+    meta.textContent = `${t.plays} ${t.plays === 1 ? 'escuta' : 'escutas'} no período · última em ${fmtDate(t.lastPlayed)}`;
     li.append(strong, document.createTextNode(` · ${t.artist}`), meta);
+    if (t.spellings > 1) li.append(spellingsBox(t));
     ol.append(li);
   }
   ol.hidden = !state.tracks.length;
+}
+
+// Ícone discreto que abre as grafias juntadas. <details> funciona com toque, teclado e leitor de tela.
+// Os textos vêm do ListenBrainz: entram só como texto (textContent), nunca como HTML.
+function spellingsBox(t) {
+  const box = document.createElement('details');
+  box.className = 'spellings';
+  const summary = document.createElement('summary');
+  const icon = document.createElement('span');
+  icon.className = 'spellings-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = '≋';
+  const label = document.createElement('span');
+  label.textContent = `${t.spellings} grafias juntadas`;
+  summary.append(icon, label);
+  summary.setAttribute('aria-label', `Ver as ${t.spellings} grafias juntadas de ${t.title}`);
+  const ul = document.createElement('ul');
+  for (const v of t.variants) {
+    const item = document.createElement('li');
+    item.textContent = `${v.title} · ${v.artist} (${v.plays} ${v.plays === 1 ? 'escuta' : 'escutas'})`;
+    ul.append(item);
+  }
+  box.append(summary, ul);
+  return box;
 }
 
 // ---------- Google / YouTube ----------

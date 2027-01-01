@@ -92,3 +92,29 @@ test('converte o formato da API do ListenBrainz', () => {
   });
   assert.deepStrictEqual(t, { ts: 123, artist: 'A', title: 'T', album: 'R', recordingMbid: 'rec', releaseMbid: 'rel' });
 });
+
+test('grafias: só artista e título contam; álbum, mbid e espaços não', () => {
+  const listens = [
+    L(1010, 'Iron Maiden', 'Run to the Hills', { album: 'The Number of the Beast', recordingMbid: 'x' }),
+    L(1011, 'Iron Maiden', 'Run to the Hills', { album: 'Best of the Beast', recordingMbid: 'y' }),
+    L(1012, 'Iron Maiden ', ' Run to the  Hills', { recordingMbid: 'x' }),
+  ];
+  const out = selectForgotten(listens, START, END);
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].spellings, 1);
+  assert.deepStrictEqual(out[0].variants, [{ artist: 'Iron Maiden', title: 'Run to the Hills', plays: 3 }]);
+});
+
+test('grafias: lista cada forma com a contagem, a mais usada primeiro', () => {
+  const listens = [
+    L(1010, 'Iron Maiden', 'Run to the Hills'),
+    L(1011, 'Iron Maiden', 'Run to the Hills'),
+    L(1012, 'Iron Maiden', 'Run To The Hills (2015 Remaster)'),
+  ];
+  const [t] = selectForgotten(listens, START, END);
+  assert.strictEqual(t.spellings, 2);
+  assert.deepStrictEqual(t.variants, [
+    { artist: 'Iron Maiden', title: 'Run to the Hills', plays: 2 },
+    { artist: 'Iron Maiden', title: 'Run To The Hills (2015 Remaster)', plays: 1 },
+  ]);
+});

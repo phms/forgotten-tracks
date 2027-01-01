@@ -29,3 +29,9 @@ summary { cursor: pointer; font-weight: 600; }
 .tracks { padding-left: 1.5rem; }
 .tracks li { margin: .5rem 0; }
 .tracks .meta { font-size: .85rem; opacity: .7; }
+.spellings { font-size: .85rem; margin-top: .15rem; }
+.spellings summary { display: inline-flex; align-items: center; gap: .3rem; min-height: 32px; cursor: pointer; opacity: .75; list-style: none; }
+.spellings summary::-webkit-details-marker { display: none; }
+.spellings-icon { display: inline-flex; width: 1.3rem; height: 1.3rem; align-items: center; justify-content: center; border: 1px solid currentColor; border-radius: 50%; font-size: .8rem; }
+.spellings[open] summary { opacity: 1; }
+.spellings ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; }
