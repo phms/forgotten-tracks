@@ -58,11 +58,14 @@ function demoClient() {
   }
   listens.sort((a, b) => b.listened_at - a.listened_at);
   // ?demo&falha: a primeira leitura longa cai no meio (como uma queda de rede), para testar o "Continuar".
-  // ?demo&importa: o total da conta tem escutas antigas a mais (como durante uma importação).
+  // ?demo&importa: a partir da segunda análise o total da conta tem escutas antigas a mais (como durante uma importação).
   let failOnce = DEMO_PARAMS.has('falha');
-  const extraCount = DEMO_PARAMS.has('importa') ? 1234 : 0;
+  let countCalls = 0;
   return {
-    async get(path) { return { payload: { count: listens.length + extraCount } }; },
+    async get(path) {
+      const extra = DEMO_PARAMS.has('importa') && countCalls++ > 0 ? 1234 : 0;
+      return { payload: { count: listens.length + extra } };
+    },
     async oldestListenTs() { return listens[listens.length - 1].listened_at; },
     async listensBetween(user, fromTs, toTs, { onPage, onProgress } = {}) {
       const out = listens.filter((l) => l.listened_at >= fromTs && l.listened_at < toTs);
