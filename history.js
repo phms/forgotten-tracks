@@ -7,6 +7,7 @@
   const DB_NAME = 'forgotten-tracks';
   const STORE = 'history';
   const SAVE_EVERY_PAGES = 10;
+  const OPEN_TIMEOUT_MS = 4000; // alguns navegadores deixam o IndexedDB pendurado sem erro
 
   // Formato compacto guardado no cache (o mesmo que selection.js usa).
   function compact(listen) {
@@ -25,6 +26,7 @@
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
           req.onblocked = () => reject(new Error('IndexedDB bloqueado'));
+          setTimeout(() => reject(new Error('IndexedDB não respondeu')), OPEN_TIMEOUT_MS);
         });
         dbPromise.catch(() => { dbPromise = null; });
       }

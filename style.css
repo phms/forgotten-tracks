@@ -22,7 +22,6 @@ summary { cursor: pointer; font-weight: 600; }
 .slider-row .step { margin: 0; min-width: 44px; min-height: 44px; font-size: 1.3rem; line-height: 1; padding: 0; }
 .slider input[type=range] {
   flex: 1; min-width: 0; height: 44px; margin: 0; background: transparent;
-  touch-action: pan-y; /* arrastar na horizontal move o controle; na vertical rola a página */
   -webkit-appearance: none; appearance: none;
 }
 .slider input[type=range]::-webkit-slider-runnable-track { height: 8px; background: #8886; border-radius: 4px; }

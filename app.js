@@ -20,11 +20,40 @@ const state = {
   range: null,              // { startTs, endTs } da análise mostrada
   abort: null,
 };
-const lbClient = ListenBrainz.createClient();
+// ?demo na URL: histórico inventado, sem chamar o ListenBrainz (para testar a página).
+const DEMO = new URLSearchParams(location.search).has('demo');
+const lbClient = DEMO ? demoClient() : ListenBrainz.createClient();
 // Histórico guardado no navegador (IndexedDB); se não der para guardar, fica só na memória da aba.
-const historyStore = ForgottenHistory.resilientStore(ForgottenHistory.indexedDbStore(), {
+const historyStore = DEMO ? ForgottenHistory.memoryStore() : ForgottenHistory.resilientStore(ForgottenHistory.indexedDbStore(), {
   onFallback: (e) => log(`Não consegui guardar o histórico neste navegador (${e.message}). Ele fica só enquanto a aba estiver aberta.`),
 });
+
+function demoClient() {
+  const now = Math.floor(Date.now() / 1000);
+  const songs = [['Radiohead', 'Reckoner'], ['Björk', 'Jóga'], ['Nina Simone', 'Sinnerman'], ['Air', 'La Femme d\'Argent'], ['Portishead', 'Roads'],
+    ['Os Mutantes', 'Panis et Circenses'], ['Caetano Veloso', 'Alegria, Alegria'], ['Daft Punk', 'Digital Love'], ['Massive Attack', 'Teardrop'], ['Gal Costa', 'Vapor Barato'],
+    ['Beach House', 'Myth'], ['The Beatles', 'Let It Be'], ['Tim Maia', 'Azul da Cor do Mar'], ['Bon Iver', 'Holocene']];
+  const listens = [];
+  let t = now - 6 * 365 * 86400;
+  for (let i = 0; t < now; i++) {
+    t += 3600 * (3 + (i % 7));
+    const [artist, title] = songs[(i * 7 + Math.floor(i / 50)) % songs.length];
+    const stopAt = now - ((songs.findIndex((x) => x[1] === title) % 6) * 300 * 86400);
+    if (t > stopAt) continue; // cada música para de tocar numa época
+    listens.push({ listened_at: t, track_metadata: { artist_name: artist, track_name: title } });
+  }
+  listens.sort((a, b) => b.listened_at - a.listened_at);
+  return {
+    async get(path) { return { payload: { count: listens.length } }; },
+    async oldestListenTs() { return listens[listens.length - 1].listened_at; },
+    async listensBetween(user, fromTs, toTs, { onPage, onProgress } = {}) {
+      const out = listens.filter((l) => l.listened_at >= fromTs && l.listened_at < toTs);
+      onPage?.(out, fromTs);
+      onProgress?.({ count: out.length, oldestTs: fromTs });
+      return out;
+    },
+  };
+}
 
 function log(msg) {
   const time = new Date().toLocaleTimeString();
@@ -183,8 +212,8 @@ async function loadOldest() {
   }
   setupSliders();
   $('progress').textContent = `Sua primeira escuta é de ${fmtDate(state.oldestTs)}.`;
-  showCacheInfo(await historyStore.load(user.name).catch(() => null));
-  updateUi();
+  updateUi(); // libera os controles já, sem esperar o histórico guardado
+  historyStore.load(user.name).then(showCacheInfo, () => {});
 }
 
 // ---------- Análise ----------
@@ -454,6 +483,7 @@ async function init() {
     const params = new URLSearchParams(location.search);
     if (params.has('code') || params.has('error')) await finishMusicBrainzLogin(params);
     updateUi();
+    if (DEMO && !loadUser()) { saveUser({ name: 'demo', via: 'username' }); log('Modo demonstração: histórico inventado.'); }
     if (loadUser()) await loadOldest();
   } catch (e) {
     log(e.message);
