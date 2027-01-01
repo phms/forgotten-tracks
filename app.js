@@ -244,13 +244,13 @@ async function listensFrom(fromTs, signal) {
   });
   if (result.reset) log('Seu histórico no ListenBrainz mudou (importação ou exclusão), então li tudo de novo.');
   const read = result.calls.newer + result.calls.older;
-  log(read ? `Li ${read} ${read === 1 ? 'página' : 'páginas'} da API; o resto veio do histórico guardado.` : 'Tudo veio do histórico guardado, sem chamar a API.');
+  if (!DEMO) log(read ? `Li ${read} ${read === 1 ? 'página' : 'páginas'} da API; o resto veio do histórico guardado.` : 'Tudo veio do histórico guardado, sem chamar a API.');
   showCacheInfo(result.record);
   return result.listens;
 }
 
 function showCacheInfo(rec) {
-  const where = historyStore.kind === 'indexeddb' ? 'guardado neste navegador' : 'só nesta aba (o navegador não deixou guardar)';
+  const where = DEMO ? 'de demonstração' : historyStore.kind === 'indexeddb' ? 'guardado neste navegador' : 'só nesta aba (o navegador não deixou guardar)';
   $('cacheInfo').textContent = rec && rec.listens.length
     ? `Histórico ${where}: ${rec.listens.length.toLocaleString('pt-BR')} escutas, de ${fmtDate(rec.fromTs)} até ${fmtDate(rec.toTs)}.`
     : '';
