@@ -1,7 +1,7 @@
 // Rodar com: node --test tests/selection.test.cjs
 const test = require('node:test');
 const assert = require('node:assert');
-const { selectForgotten, textKey, fromListenBrainz } = require('../selection.js');
+const { selectForgotten, textKey, fromListenBrainz, youtubeIdFromUrl } = require('../selection.js');
 
 const day = 86400;
 const START = 1000 * day;   // início do período
@@ -90,7 +90,7 @@ test('converte o formato da API do ListenBrainz', () => {
       mbid_mapping: { recording_mbid: 'rec', caa_release_mbid: 'rel' },
     },
   });
-  assert.deepStrictEqual(t, { ts: 123, artist: 'A', title: 'T', album: 'R', recordingMbid: 'rec', releaseMbid: 'rel' });
+  assert.deepStrictEqual(t, { ts: 123, artist: 'A', title: 'T', album: 'R', recordingMbid: 'rec', releaseMbid: 'rel', youtubeId: '' });
 });
 
 test('grafias: só artista e título contam; álbum, mbid e espaços não', () => {
@@ -117,4 +117,37 @@ test('grafias: lista cada forma com a contagem, a mais usada primeiro', () => {
     { artist: 'Iron Maiden', title: 'Run to the Hills', plays: 2 },
     { artist: 'Iron Maiden', title: 'Run To The Hills (2015 Remaster)', plays: 1 },
   ]);
+});
+
+test('escutas recentes permitidas: até N depois do fim ainda entra', () => {
+  const listens = [
+    L(1010, 'A', 'Zero'), L(1011, 'A', 'Zero'),
+    L(1010, 'B', 'Uma'), L(1011, 'B', 'Uma'), L(1012, 'B', 'Uma'), L(1200, 'B', 'Uma'),
+    L(1010, 'C', 'Duas'), L(1201, 'C', 'Duas'), L(1202, 'C', 'Duas'),
+  ];
+  const titles = (o) => selectForgotten(listens, START, END, o).map((t) => `${t.title}:${t.recentPlays}`);
+  assert.deepStrictEqual(titles({ maxRecent: 0 }), ['Zero:0']);
+  assert.deepStrictEqual(titles({ maxRecent: 1 }), ['Uma:1', 'Zero:0']);
+  assert.deepStrictEqual(titles({ maxRecent: 2 }), ['Uma:1', 'Zero:0', 'Duas:2']);
+});
+
+test('quantidade: devolve até limit, ou menos se não houver', () => {
+  const listens = [];
+  for (let i = 0; i < 70; i++) listens.push(L(1001 + (i % 90), 'A', `M${i}`));
+  assert.strictEqual(selectForgotten(listens, START, END, { limit: 50 }).length, 50);
+  assert.strictEqual(selectForgotten(listens, START, END, { limit: 100 }).length, 70);
+  assert.strictEqual(selectForgotten(listens, START, END, 10).length, 10); // forma antiga
+});
+
+test('vídeo do YouTube vindo do origin_url', () => {
+  assert.strictEqual(youtubeIdFromUrl('https://www.youtube.com/watch?v=JKFBiaoFHoY'), 'JKFBiaoFHoY');
+  assert.strictEqual(youtubeIdFromUrl('https://music.youtube.com/watch?v=JKFBiaoFHoY&list=RD'), 'JKFBiaoFHoY');
+  assert.strictEqual(youtubeIdFromUrl('https://youtu.be/JKFBiaoFHoY?t=3'), 'JKFBiaoFHoY');
+  assert.strictEqual(youtubeIdFromUrl('https://open.spotify.com/track/abc'), '');
+  assert.strictEqual(youtubeIdFromUrl('https://evil.example/watch?v=JKFBiaoFHoY'), '');
+  assert.strictEqual(youtubeIdFromUrl('javascript:alert(1)'), '');
+  const l = fromListenBrainz({ listened_at: 1, track_metadata: { artist_name: 'A', track_name: 'T', additional_info: { origin_url: 'https://www.youtube.com/watch?v=JKFBiaoFHoY' } } });
+  assert.strictEqual(l.youtubeId, 'JKFBiaoFHoY');
+  const [t] = selectForgotten([{ ...l, ts: START + 10 }, { ts: START + 20, artist: 'A', title: 'T' }], START, END);
+  assert.strictEqual(t.youtubeId, 'JKFBiaoFHoY');
 });

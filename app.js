@@ -10,6 +10,8 @@ const YT_SCOPE = 'https://www.googleapis.com/auth/youtube';
 const CONFIG_KEY = 'lb-ytmusic-config';
 const USER_KEY = 'lb-ytmusic-user';
 const PKCE_KEY = 'lb-ytmusic-pkce';
+const VIDEOS_KEY = 'lb-ytmusic-videos';   // vídeos do YouTube já achados, por música
+const PENDING_KEY = 'lb-ytmusic-pending'; // playlist que parou no meio por falta de cota
 
 const BUILT_IN = window.APP_CONFIG || {};
 const $ = (id) => document.getElementById(id);
@@ -17,6 +19,7 @@ const state = {
   accessToken: null, tokenClient: null,
   oldestTs: null,           // primeira escuta do usuário (segundos)
   tracks: [],               // resultado da análise
+  listens: null,            // escutas desde o início do período (para refazer a seleção sem ler de novo)
   range: null,              // { startTs, endTs } da análise mostrada
   abort: null,
 };
@@ -44,7 +47,9 @@ function demoClient() {
     if (title === 'Teardrop' && i % 4 === 0) title = 'Teardrop (feat. Elizabeth Fraser)';
     const stopAt = now - ((songs.findIndex((x) => title.startsWith(x[1])) % 6) * 300 * 86400);
     if (t > stopAt) continue; // cada música para de tocar numa época
-    listens.push({ listened_at: t, track_metadata: { artist_name: artist, track_name: title } });
+    // algumas escutas vieram do YouTube e trazem o vídeo (origin_url), como no ListenBrainz
+    const extra = i % 2 === 0 && artist === 'Air' ? { additional_info: { origin_url: 'https://www.youtube.com/watch?v=demoVideo01' } } : undefined;
+    listens.push({ listened_at: t, track_metadata: { artist_name: artist, track_name: title, ...(extra || {}) } });
   }
   listens.sort((a, b) => b.listened_at - a.listened_at);
   return {
@@ -154,6 +159,7 @@ function useUsername() {
 
 function resetAnalysis() {
   state.oldestTs = null;
+  state.listens = null;
   state.tracks = [];
   state.range = null;
   $('tracks').hidden = true;
@@ -307,24 +313,52 @@ async function forgetHistory() {
   log('Histórico guardado apagado deste navegador. A próxima análise lê tudo de novo.');
 }
 
+// Campos de quantidade e de escutas recentes. Valor inválido: avisa e não segue.
+const MAX_TRACKS = 100;
+function readOptions() {
+  const parse = (id, min, max, name) => {
+    const raw = String($(id).value).trim();
+    if (!/^\d+$/.test(raw)) throw new Error(`${name}: use um número inteiro de ${min} a ${max}.`);
+    const n = Number(raw);
+    if (n < min || n > max) throw new Error(`${name}: use um número de ${min} a ${max}.`);
+    return n;
+  };
+  return {
+    limit: parse('trackCount', 1, MAX_TRACKS, 'Músicas na playlist'),
+    maxRecent: parse('maxRecent', 0, 9999, 'Escutas recentes permitidas'),
+  };
+}
+
 async function analyze() {
+  const opts = readOptions();
   const { startTs, endTs } = periodTs();
   state.abort = new AbortController();
   $('cancel').hidden = false;
   updateUi();
   try {
-    const listens = await listensFrom(startTs, state.abort.signal);
-    state.tracks = ForgottenSelection.selectForgotten(listens, startTs, endTs, 10);
+    state.listens = await listensFrom(startTs, state.abort.signal);
     state.range = { startTs, endTs };
-    const inWindow = listens.filter((l) => l.ts <= endTs).length;
-    $('progress').textContent = `${listens.length.toLocaleString('pt-BR')} escutas desde o início do período, ${inWindow.toLocaleString('pt-BR')} dentro dele.` +
-      (state.tracks.length ? '' : ' Nenhuma música do período ficou sem ser ouvida depois dele.');
-    renderTracks();
-    $('result').hidden = true;
+    select(opts);
   } finally {
     state.abort = null;
     $('cancel').hidden = true;
   }
+}
+
+// Refaz a seleção com as escutas já lidas (muda a quantidade ou as escutas recentes sem chamar a API).
+function select(opts = readOptions()) {
+  if (!state.listens || !state.range) return;
+  const { startTs, endTs } = state.range;
+  state.tracks = ForgottenSelection.selectForgotten(state.listens, startTs, endTs, opts);
+  const inWindow = state.listens.filter((l) => l.ts <= endTs).length;
+  let msg = `${state.listens.length.toLocaleString('pt-BR')} escutas desde o início do período, ${inWindow.toLocaleString('pt-BR')} dentro dele.`;
+  if (!state.tracks.length) msg += ' Nenhuma música do período atende a essas condições.';
+  else if (state.tracks.length < opts.limit) msg += ` Só ${state.tracks.length} ${state.tracks.length === 1 ? 'música atende' : 'músicas atendem'} às condições (você pediu ${opts.limit}).`;
+  $('progress').textContent = msg;
+  renderTracks();
+  $('result').hidden = true;
+  updateEstimate();
+  updateUi();
 }
 
 function renderTracks() {
@@ -336,7 +370,8 @@ function renderTracks() {
     strong.textContent = t.title;
     const meta = document.createElement('div');
     meta.className = 'meta';
-    meta.textContent = `${t.plays} ${t.plays === 1 ? 'escuta' : 'escutas'} no período · última em ${fmtDate(t.lastPlayed)}`;
+    meta.textContent = `${t.plays} ${t.plays === 1 ? 'escuta' : 'escutas'} no período · última em ${fmtDate(t.lastPlayed)}` +
+      (t.recentPlays > 0 ? ` · ${t.recentPlays} ${t.recentPlays === 1 ? 'escuta recente' : 'escutas recentes'}` : '');
     li.append(strong, document.createTextNode(` · ${t.artist}`), meta);
     if (t.spellings > 1) li.append(spellingsBox(t));
     ol.append(li);
@@ -407,54 +442,101 @@ async function yt(path, { method = 'GET', params = {}, body } = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401) { state.accessToken = null; updateUi(); }
-    throw new Error(`YouTube (${res.status}): ${data.error?.message || res.statusText}`);
+    const reason = data.error?.errors?.[0]?.reason || '';
+    throw Object.assign(new Error(`YouTube (${res.status}): ${data.error?.message || res.statusText}`), { reason, status: res.status });
   }
   return data;
 }
 
-async function findVideo(track) {
-  const data = await yt('/search', {
-    params: { part: 'snippet', type: 'video', videoCategoryId: '10', maxResults: '1', q: `${track.artist} ${track.title}` },
-  });
-  const item = data.items?.[0];
-  if (!item) throw new Error('Não achei o vídeo dessa música no YouTube.');
-  return { id: item.id.videoId, title: item.snippet.title };
+// Vídeos já achados ficam guardados no navegador para não gastar busca de novo.
+const videoCache = {
+  _m: null,
+  _load() { if (!this._m) { try { this._m = JSON.parse(localStorage.getItem(VIDEOS_KEY)) || {}; } catch { this._m = {}; } } return this._m; },
+  get(key) { return this._load()[key]; },
+  set(key, id) { this._load()[key] = id; try { localStorage.setItem(VIDEOS_KEY, JSON.stringify(this._m)); } catch { /* sem espaço: segue na memória */ } },
+};
+
+const ytOps = {
+  async createPlaylist(title, description) {
+    const p = await yt('/playlists', {
+      method: 'POST',
+      params: { part: 'snippet,status' },
+      body: { snippet: { title, description }, status: { privacyStatus: 'private' } },
+    });
+    return p.id;
+  },
+  async listVideoIds(playlistId) {
+    const ids = [];
+    let pageToken = '';
+    do {
+      const d = await yt('/playlistItems', { params: { part: 'contentDetails', playlistId, maxResults: '50', ...(pageToken ? { pageToken } : {}) } });
+      for (const it of d.items || []) ids.push(it.contentDetails?.videoId);
+      pageToken = d.nextPageToken || '';
+    } while (pageToken);
+    return ids;
+  },
+  async search(track) {
+    const d = await yt('/search', {
+      params: { part: 'snippet', type: 'video', videoCategoryId: '10', maxResults: '1', q: `${track.artist} ${track.title}` },
+    });
+    return d.items?.[0]?.id?.videoId || '';
+  },
+  async addItem(playlistId, videoId) {
+    await yt('/playlistItems', {
+      method: 'POST',
+      params: { part: 'snippet' },
+      body: { snippet: { playlistId, resourceId: { kind: 'youtube#video', videoId } } },
+    });
+  },
+};
+
+function loadPending() {
+  try { return JSON.parse(localStorage.getItem(PENDING_KEY)); } catch { return null; }
 }
 
-// Cota da YouTube Data API (padrão 10.000 unidades/dia): cada busca custa 100, criar a playlist 50
-// e cada música adicionada 50. Dez músicas: cerca de 1.550 unidades.
-async function createPlaylistWith(tracks, range) {
-  const playlist = await yt('/playlists', {
-    method: 'POST',
-    params: { part: 'snippet,status' },
-    body: {
-      snippet: {
-        title: `Forgotten Tracks: ${fmtDate(range.startTs)} a ${fmtDate(range.endTs)}`.slice(0, 150),
-        description: 'Músicas mais ouvidas nesse período e não ouvidas desde então. Criada pelo Forgotten Tracks.',
-      },
-      status: { privacyStatus: 'private' },
-    },
+function updateEstimate() {
+  const pending = loadPending();
+  const tracks = pending ? pending.tracks : state.tracks;
+  if (!tracks?.length) { $('ytEstimate').textContent = ''; return; }
+  const e = ForgottenPlaylist.estimate(tracks, videoCache, { resume: !!pending });
+  const lines = [];
+  if (pending) lines.push(`A playlist "${pending.title}" parou no meio: faltam ${tracks.length} músicas.`);
+  lines.push(`Custo estimado no YouTube: ${e.units.toLocaleString('pt-BR')} de ${e.dailyUnits.toLocaleString('pt-BR')} unidades por dia e ` +
+    `${e.searches} de ${e.dailySearches} buscas por dia (${tracks.length - e.searches} vídeos já conhecidos não precisam de busca). ` +
+    'A cota é do projeto no Google e zera à meia-noite no horário do Pacífico.');
+  if (e.units > e.dailyUnits || e.searches > e.dailySearches) lines.push('Passa da cota de um dia: o que entrar fica na playlist e você continua no dia seguinte.');
+  $('ytEstimate').textContent = lines.join(' ');
+}
+
+async function runPlaylist() {
+  const pending = loadPending();
+  const tracks = pending ? pending.tracks : state.tracks;
+  if (!tracks?.length) throw new Error('Encontre as músicas primeiro.');
+  const title = pending ? pending.title : `Forgotten Tracks: ${fmtDate(state.range.startTs)} a ${fmtDate(state.range.endTs)}`.slice(0, 150);
+  log(pending ? 'Continuando a playlist...' : 'Criando a playlist...');
+  const r = await ForgottenPlaylist.buildPlaylist({
+    tracks, yt: ytOps, videoCache, pending, title,
+    description: 'Músicas mais ouvidas nesse período e pouco ou nada ouvidas desde então. Criada pelo Forgotten Tracks.',
+    onProgress: ({ index, total, track }) => { $('ytProgress').textContent = `Música ${index + 1} de ${total}: ${track.artist} - ${track.title}`; },
   });
-  const missing = [];
-  let added = 0;
-  for (const [i, t] of tracks.entries()) {
-    $('ytProgress').textContent = `Procurando no YouTube ${i + 1} de ${tracks.length}: ${t.artist} - ${t.title}`;
-    try {
-      const video = await findVideo(t);
-      await yt('/playlistItems', {
-        method: 'POST',
-        params: { part: 'snippet' },
-        body: { snippet: { playlistId: playlist.id, resourceId: { kind: 'youtube#video', videoId: video.id } } },
-      });
-      added += 1;
-    } catch (e) {
-      if (/\(403\)/.test(e.message)) throw e; // cota ou permissão: não adianta seguir
-      missing.push(`${t.artist} - ${t.title}`);
-    }
+  const missing = r.missing.map((t) => `${t.artist} - ${t.title}`);
+  let msg = `${r.added} ${r.added === 1 ? 'música adicionada' : 'músicas adicionadas'}` + (r.skipped ? `, ${r.skipped} já estavam na playlist` : '') + '.';
+  if (missing.length) msg += ` Não achei no YouTube: ${missing.join('; ')}.`;
+  if (r.quotaHit) {
+    localStorage.setItem(PENDING_KEY, JSON.stringify({ playlistId: r.playlistId, title, tracks: r.remaining }));
+    msg += ` A cota do YouTube acabou: faltam ${r.remaining.length}. O que entrou está na playlist; depois que a cota zerar, clique em Continuar a playlist.`;
+  } else {
+    localStorage.removeItem(PENDING_KEY);
   }
-  $('ytProgress').textContent = `${added} de ${tracks.length} músicas adicionadas.` +
-    (missing.length ? ` Não achei no YouTube: ${missing.join('; ')}.` : '');
-  return playlist;
+  $('ytProgress').textContent = msg;
+  if (r.playlistId) renderResult({ id: r.playlistId, snippet: { title } });
+  updateEstimate();
+}
+
+function discardPending() {
+  localStorage.removeItem(PENDING_KEY);
+  $('ytProgress').textContent = 'A playlist que tinha parado foi esquecida aqui; ela continua no YouTube com o que já entrou.';
+  updateEstimate();
 }
 
 function renderResult(playlist) {
@@ -483,16 +565,23 @@ function updateUi() {
   $('analyze').disabled = busy || !state.oldestTs;
   slider?.setDisabled(busy || !state.oldestTs);
   for (const id of ['startMonth', 'startYear', 'endMonth', 'endYear']) $(id).disabled = busy || !state.oldestTs;
-  $('playlistBox').hidden = !state.tracks.length;
+  const pending = loadPending();
+  $('playlistBox').hidden = !state.tracks.length && !pending;
   $('googleLogin').textContent = state.accessToken ? 'Conectado ao Google' : 'Entrar com Google';
-  $('createPlaylist').disabled = !(state.accessToken && state.tracks.length);
+  $('createPlaylist').textContent = pending ? `Continuar a playlist (faltam ${pending.tracks.length})` : 'Criar playlist com estas músicas';
+  $('createPlaylist').disabled = !(state.accessToken && (pending || state.tracks.length));
+  $('discardPending').hidden = !pending;
 }
 
 function guard(fn) {
   return async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
-    try { await fn(); } catch (e) { log(e.message); $('progress').textContent = e.message; } finally { btn.disabled = false; updateUi(); }
+    try { await fn(); } catch (e) {
+      log(e.message);
+      const target = btn.closest('#playlistBox') ? 'ytProgress' : 'progress';
+      $(target).textContent = e.message;
+    } finally { btn.disabled = false; updateUi(); }
   };
 }
 
@@ -507,6 +596,9 @@ function clearAll() {
   historyStore.clearAll().catch(() => {});
   $('cacheInfo').textContent = '';
   $('forgetHistory').hidden = true;
+  localStorage.removeItem(VIDEOS_KEY);
+  localStorage.removeItem(PENDING_KEY);
+  videoCache._m = null;
   resetAnalysis();
   updateUi();
   log('Dados e histórico guardado apagados deste navegador, e acesso ao Google revogado.');
@@ -536,14 +628,15 @@ async function init() {
   $('googleLogin').addEventListener('click', guard(async () => {
     getTokenClient().requestAccessToken();
   }));
-  $('createPlaylist').addEventListener('click', guard(async () => {
-    if (!state.tracks.length) throw new Error('Encontre as músicas primeiro.');
-    log('Criando a playlist...');
-    const playlist = await createPlaylistWith(state.tracks, state.range);
-    renderResult(playlist);
-    log('Playlist criada (privada).');
-  }));
+  $('createPlaylist').addEventListener('click', guard(runPlaylist));
+  $('discardPending').addEventListener('click', () => { discardPending(); updateUi(); });
+  for (const id of ['trackCount', 'maxRecent']) {
+    $(id).addEventListener('change', () => {
+      try { select(); } catch (e) { $('progress').textContent = e.message; }
+    });
+  }
 
+  updateEstimate();
   updateUi();
   try {
     const params = new URLSearchParams(location.search);

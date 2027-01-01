@@ -17,12 +17,16 @@ Não há servidor nem banco de dados. O nome da conta do ListenBrainz fica no `l
    - as escutas novas desde a última visita;
    - o trecho que falta, se o período começar antes do que já foi lido.
    Uma leitura cancelada no meio guarda só até onde foi lida de verdade, e a próxima continua dali. Antes de usar o que está guardado, o app compara o total de escutas da conta (`GET /1/user/{usuário}/listen-count`) com o esperado; se não bater (por exemplo, uma importação trouxe escutas antigas), descarta o guardado e lê de novo. Se o navegador não deixar guardar (janela anônima, sem espaço), o app segue funcionando com o histórico só na memória da aba. O botão **Apagar histórico guardado** limpa a conta atual.
-5. **Seleção (`selection.js`):** conta as escutas de cada música dentro do período e descarta qualquer música com pelo menos uma escuta depois do fim do período. Ordena por número de escutas e, no empate, pela escuta mais recente dentro do período. Fica com as 10 primeiras.
+5. **Seleção (`selection.js`):** conta as escutas de cada música dentro do período e as escutas recentes (do fim do período até hoje). Entram as músicas com no máximo o número de escutas recentes escolhido (padrão 0). Ordena por número de escutas no período e, no empate, pela escuta mais recente dentro dele. Fica com a quantidade escolhida (padrão 50, máximo 100); se houver menos, a tela avisa. Mudar esses dois campos refaz a lista sem ler o histórico de novo.
 6. **Mesma música, grafias diferentes:** duas escutas contam como a mesma música quando têm o mesmo `recording_mbid` do MusicBrainz, ou quando artista e título batem depois de normalizar: sem acentos, minúsculas, sem pontuação, sem "The" no começo, "&" igual a "and", sem participações ("feat.", "ft.") e sem marcas de edição como "Remastered 2011", "Mono", "Radio Edit" ou "Deluxe". Versões "Live", "Acoustic" ou remixes continuam separados, porque costumam ser outra gravação. A lista mostra a grafia mais usada; quando uma música junta mais de uma, um ícone discreto na linha abre todas, com quantas escutas cada uma teve. Conta como grafia diferente só o artista ou o título como foram registrados (espaços sobrando não contam); álbum e identificador do MusicBrainz diferentes não contam.
-7. **Playlist:** cria uma playlist privada "Forgotten Tracks: (início) a (fim)" e, para cada música, busca o primeiro vídeo de música no YouTube (`search.list`) e adiciona (`playlistItems.insert`). Músicas não encontradas são listadas na tela.
+7. **Playlist (`playlist.js`):** cria uma playlist privada "Forgotten Tracks: (início) a (fim)" e adiciona as músicas. O vídeo de cada música vem, nesta ordem: do endereço do YouTube que a própria escuta traz no ListenBrainz (`additional_info.origin_url`, quando foi ouvida no YouTube ou YouTube Music); dos vídeos já achados antes, guardados no navegador; e só então de uma busca (`search.list`). Músicas não encontradas são listadas na tela.
 
 ### Cota da YouTube Data API
-A cota padrão é de 10.000 unidades por dia. Cada busca custa 100, criar a playlist 50 e cada música adicionada 50: uma playlist de 10 músicas gasta cerca de **1.550 unidades**, então dá para criar umas 6 por dia.
+Pela documentação atual do Google (mudança de 1º/6/2026), são dois limites por projeto, que zeram à meia-noite do Pacífico:
+- **Unidades:** 10.000 por dia. Criar a playlist custa 50, cada música adicionada 50 e listar os itens de uma playlist 1 por página de 50.
+- **Buscas (`search.list`):** limite próprio de 100 por dia.
+
+Uma playlist de 50 músicas gasta cerca de 2.550 unidades e até 50 buscas: dá para **2 por dia** quando todas precisam de busca, e até 3 quando os vídeos já são conhecidos. A tela mostra o custo estimado antes de criar. Se a cota acabar no meio, o que entrou fica na playlist, a tela diz quantas faltam e o botão vira **Continuar a playlist**: no dia seguinte ele adiciona só as que faltam, na mesma playlist, sem repetir as que já estão lá.
 
 ## Testes
 A seleção, a leitura paginada, o histórico guardado e os limites de mês têm testes com dados de exemplo (Node 18 ou mais novo):
@@ -62,7 +66,7 @@ A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist 
 ## Uso
 1. **Entrar com MusicBrainz** (ou digite o usuário do ListenBrainz).
 2. Arraste as alças da barra, ou escolha o mês e o ano nas listas, e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
-3. Confira as 10 músicas, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
+3. Ajuste a quantidade e as escutas recentes permitidas, se quiser, confira a lista, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
 
 **Apagar dados deste navegador** limpa o usuário, a configuração local e todo o histórico guardado, e revoga o token do Google.
 
@@ -78,5 +82,4 @@ python3 -m http.server 8000
 Abra http://localhost:8000. Abrir o `index.html` direto do disco (`file://`) não funciona com os logins.
 
 ## Próximos passos
-- Deixar escolher quantas músicas entram na playlist.
 - Reaproveitar uma playlist existente em vez de criar uma nova a cada vez.

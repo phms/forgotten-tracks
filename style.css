@@ -39,3 +39,6 @@ summary { cursor: pointer; font-weight: 600; }
 .date-fields fieldset { flex: 1 1 11rem; display: flex; gap: .4rem; margin: 0; padding: .3rem .6rem .6rem; border: 1px solid #8884; border-radius: 8px; }
 .date-fields legend { font-size: .85rem; padding: 0 .3rem; }
 .date-fields select { flex: 1; min-height: 44px; font: inherit; padding: 0 .4rem; }
+.opts { display: flex; flex-wrap: wrap; gap: .8rem; }
+.opts label { flex: 1 1 10rem; }
+.opts input { min-height: 44px; }
