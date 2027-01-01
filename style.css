@@ -1,0 +1,14 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; padding: 1.5rem; }
+main { max-width: 640px; margin: 0 auto; }
+h1 { margin-bottom: .2rem; }
+.sub, .hint { opacity: .7; margin-top: 0; }
+section { border: 1px solid #8884; border-radius: 10px; padding: 1rem; margin: 1rem 0; }
+label { display: block; margin: .5rem 0; font-size: .9rem; }
+input { display: block; width: 100%; box-sizing: border-box; padding: .5rem; margin-top: .2rem; font: inherit; }
+button { padding: .5rem .9rem; margin: .5rem .5rem 0 0; font: inherit; cursor: pointer; }
+button.secondary { opacity: .75; }
+button:disabled { cursor: not-allowed; opacity: .5; }
+.card { display: flex; gap: .8rem; align-items: center; margin-top: .8rem; }
+.card img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; }
+#log { white-space: pre-wrap; font-size: .8rem; opacity: .8; }
