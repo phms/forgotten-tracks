@@ -1,12 +1,17 @@
-// Prova de conceito: última música do Last.fm -> nova playlist no YouTube (YouTube Music).
-// Roda 100% no navegador. A configuração pública vem de config.js; o que faltar pode ser preenchido
-// no painel de Configuração e fica só no localStorage.
+// Prova de conceito: última música do ListenBrainz -> nova playlist no YouTube (YouTube Music).
+// Roda 100% no navegador. A configuração pública vem de config.js; nada vai para servidor próprio.
 
-const LASTFM_API = 'https://ws.audioscrobbler.com/2.0/';
+const LB_API = 'https://api.listenbrainz.org/1';
+const MB_AUTHORIZE = 'https://musicbrainz.org/oauth2/authorize';
+const MB_TOKEN = 'https://musicbrainz.org/oauth2/token';
+const MB_USERINFO = 'https://musicbrainz.org/oauth2/userinfo';
 const YT_API = 'https://www.googleapis.com/youtube/v3';
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube';
-const STORAGE_KEY = 'lastfm-ytmusic-config';
+const CONFIG_KEY = 'lb-ytmusic-config';
+const USER_KEY = 'lb-ytmusic-user';
+const PKCE_KEY = 'lb-ytmusic-pkce';
 
+const BUILT_IN = window.APP_CONFIG || {};
 const $ = (id) => document.getElementById(id);
 const state = { track: null, accessToken: null, tokenClient: null };
 
@@ -16,148 +21,132 @@ function log(msg) {
 }
 
 // ---------- Configuração ----------
-const SESSION_KEY = 'lastfm-ytmusic-lastfm-session';
-
-const BUILT_IN = window.APP_CONFIG || {};
-
 function loadLocalConfig() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(CONFIG_KEY)) || {}; } catch { return {}; }
 }
-// O que está em config.js vale primeiro; o painel de Configuração só completa o que faltar.
-function loadConfig() {
-  const local = loadLocalConfig();
-  return {
-    lastfmKey: BUILT_IN.lastfmApiKey || local.lastfmKey || '',
-    lastfmSecret: local.lastfmSecret || '', // só no modo de teste local, nunca no config.js
-    lastfmSignerUrl: BUILT_IN.lastfmSignerUrl || '',
-    googleClientId: BUILT_IN.googleClientId || local.googleClientId || '',
-  };
+function googleClientId() {
+  return BUILT_IN.googleClientId || loadLocalConfig().googleClientId || '';
 }
-function builtInComplete() {
-  return !!(BUILT_IN.lastfmApiKey && BUILT_IN.googleClientId && BUILT_IN.lastfmSignerUrl);
+function hasMusicBrainzLogin() {
+  return !!BUILT_IN.musicbrainzClientId;
 }
-function saveConfig() {
-  const cfg = {
-    lastfmKey: $('lastfmKey').value.trim(),
-    lastfmSecret: $('lastfmSecret').value.trim(),
-    googleClientId: $('googleClientId').value.trim(),
-  };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
-  state.tokenClient = null; // o Client ID pode ter mudado
-  log('Configuração salva neste navegador.');
-  return cfg;
+function loadUser() {
+  try { return JSON.parse(localStorage.getItem(USER_KEY)); } catch { return null; }
 }
-function loadSession() {
-  try { return JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { return null; }
+function saveUser(user) {
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
-function clearConfig() {
-  localStorage.removeItem(STORAGE_KEY);
-  localStorage.removeItem(SESSION_KEY);
-  ['lastfmKey', 'lastfmSecret', 'googleClientId'].forEach((id) => { $(id).value = ''; });
-  if (state.accessToken && window.google?.accounts?.oauth2) {
-    google.accounts.oauth2.revoke(state.accessToken, () => {});
+
+// ---------- Login pelo MusicBrainz (OAuth2 com PKCE) ----------
+// Contas do ListenBrainz são contas do MusicBrainz. O login só serve para saber o nome da conta
+// sem a pessoa digitar; as escutas do ListenBrainz são públicas e não precisam de token.
+function callbackUrl() {
+  return location.origin + location.pathname;
+}
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function randomString() {
+  return base64url(crypto.getRandomValues(new Uint8Array(32)));
+}
+async function sha256(text) {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+}
+
+async function startMusicBrainzLogin() {
+  const verifier = randomString();
+  const stateParam = randomString();
+  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state: stateParam }));
+  const url = new URL(MB_AUTHORIZE);
+  url.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: BUILT_IN.musicbrainzClientId,
+    redirect_uri: callbackUrl(),
+    scope: 'profile',
+    state: stateParam,
+    code_challenge: base64url(await sha256(verifier)),
+    code_challenge_method: 'S256',
+  });
+  location.assign(url);
+}
+
+async function finishMusicBrainzLogin(params) {
+  history.replaceState(null, '', callbackUrl()); // tira o código da barra de endereço
+  const saved = JSON.parse(sessionStorage.getItem(PKCE_KEY) || 'null');
+  sessionStorage.removeItem(PKCE_KEY);
+  if (params.get('error')) throw new Error(`MusicBrainz: ${params.get('error_description') || params.get('error')}`);
+  if (!saved || saved.state !== params.get('state')) throw new Error('Login do MusicBrainz não confere. Tente de novo.');
+
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code: params.get('code'),
+    client_id: BUILT_IN.musicbrainzClientId,
+    redirect_uri: callbackUrl(),
+    code_verifier: saved.verifier,
+  });
+  if (BUILT_IN.musicbrainzClientSecret) body.set('client_secret', BUILT_IN.musicbrainzClientSecret);
+
+  let token;
+  try {
+    const res = await fetch(MB_TOKEN, { method: 'POST', body });
+    token = await res.json();
+    if (!res.ok || token.error) throw new Error(token.error_description || token.error || res.statusText);
+  } catch (e) {
+    throw new Error(`Não consegui concluir o login do MusicBrainz (${e.message}). Digite o usuário do ListenBrainz abaixo.`);
   }
-  state.accessToken = null;
-  state.tokenClient = null;
+  const res = await fetch(MB_USERINFO, { headers: { Authorization: `Bearer ${token.access_token}` } });
+  const info = await res.json();
+  if (!res.ok || !info.sub) throw new Error('MusicBrainz não devolveu o nome da conta.');
+  saveUser({ name: info.sub, via: 'musicbrainz' });
+  log(`Entrou como ${info.sub}.`);
+}
+
+function useUsername() {
+  const name = $('lbUser').value.trim();
+  if (!name) throw new Error('Digite o usuário do ListenBrainz.');
+  saveUser({ name, via: 'username' });
+  log(`Usando o usuário ${name}.`);
+}
+
+function logout() {
+  localStorage.removeItem(USER_KEY);
   state.track = null;
   $('track').hidden = true;
   $('result').hidden = true;
   updateUi();
-  log('Dados apagados deste navegador e acesso ao Google revogado.');
+  log('Saiu neste navegador.');
 }
 
-// ---------- Last.fm ----------
-// Login web do Last.fm: https://www.last.fm/api/webauth
-// 1) manda o usuário para last.fm/api/auth com a API key e a URL de volta;
-// 2) o Last.fm volta para esta página com ?token=...;
-// 3) troca o token por uma sessão com auth.getSession, assinado com o shared secret.
-function callbackUrl() {
-  return location.origin + location.pathname;
-}
-
-function lastfmSign(params, secret) {
-  const base = Object.keys(params)
-    .filter((k) => k !== 'format' && k !== 'callback')
-    .sort()
-    .map((k) => k + params[k])
-    .join('');
-  return md5(base + secret);
-}
-
-async function lastfmCall(params) {
-  const url = new URL(LASTFM_API);
-  url.search = new URLSearchParams({ ...params, format: 'json' });
-  const res = await fetch(url);
-  const data = await res.json();
-  if (data.error) throw new Error(`Last.fm: ${data.message}`);
+// ---------- ListenBrainz ----------
+async function lb(path) {
+  const res = await fetch(LB_API + path);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`ListenBrainz (${res.status}): ${data.error || res.statusText}`);
   return data;
 }
 
-function startLastfmLogin() {
-  const cfg = loadConfig();
-  if (!cfg.lastfmKey || !(cfg.lastfmSecret || cfg.lastfmSignerUrl)) {
-    $('configBox').hidden = false;
-    $('configBox').open = true;
-    throw new Error('Preencha a API key e o shared secret do Last.fm em Configuração e clique em Salvar.');
-  }
-  const url = new URL('https://www.last.fm/api/auth/');
-  url.search = new URLSearchParams({ api_key: cfg.lastfmKey, cb: callbackUrl() });
-  location.assign(url);
-}
-
-async function finishLastfmLogin(token) {
-  // Tira o token da barra de endereço (ele só vale uma vez).
-  history.replaceState(null, '', callbackUrl());
-  const cfg = loadConfig();
-  let data;
-  if (cfg.lastfmSignerUrl) {
-    // A função (Worker) assina e devolve a sessão; o segredo não passa pelo navegador.
-    const res = await fetch(cfg.lastfmSignerUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-    });
-    data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) throw new Error(`Last.fm: ${data.message || res.statusText}`);
-  } else if (cfg.lastfmKey && cfg.lastfmSecret) {
-    // Modo de teste local: assina aqui com o segredo colado no painel deste navegador.
-    const params = { method: 'auth.getSession', api_key: cfg.lastfmKey, token };
-    data = await lastfmCall({ ...params, api_sig: lastfmSign(params, cfg.lastfmSecret) });
-  } else {
-    throw new Error('Configuração do Last.fm não encontrada.');
-  }
-  const session = { name: data.session.name, key: data.session.key };
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  log(`Entrou no Last.fm como ${session.name}.`);
-}
-
-function lastfmLogout() {
-  localStorage.removeItem(SESSION_KEY);
-  state.track = null;
-  $('track').hidden = true;
-  updateUi();
-  log('Saiu do Last.fm neste navegador.');
+function toTrack(listen, nowPlaying) {
+  const m = listen.track_metadata || {};
+  const caa = m.mbid_mapping?.caa_release_mbid;
+  return {
+    artist: m.artist_name || '',
+    title: m.track_name || '',
+    album: m.release_name || '',
+    image: caa ? `https://coverartarchive.org/release/${encodeURIComponent(caa)}/front-250` : '',
+    nowPlaying,
+  };
 }
 
 async function fetchLastTrack() {
-  const cfg = loadConfig();
-  const session = loadSession();
-  if (!session) throw new Error('Entre no Last.fm primeiro.');
-  // Sem segredo no navegador, a leitura é pública (basta a API key e o nome da conta).
-  // Com segredo, a chamada é assinada e funciona mesmo se o perfil esconde o histórico recente.
-  const params = { method: 'user.getRecentTracks', user: session.name, limit: '1', api_key: cfg.lastfmKey };
-  const data = cfg.lastfmSecret
-    ? await lastfmCall({ ...params, sk: session.key, api_sig: lastfmSign({ ...params, sk: session.key }, cfg.lastfmSecret) })
-    : await lastfmCall(params);
-  const t = data.recenttracks?.track?.[0];
-  if (!t) throw new Error('Nenhuma música no histórico do Last.fm.');
-  return {
-    artist: t.artist?.['#text'] || '',
-    title: t.name,
-    album: t.album?.['#text'] || '',
-    image: (t.image || []).map((i) => i['#text']).filter(Boolean).pop() || '',
-    nowPlaying: t['@attr']?.nowplaying === 'true',
-  };
+  const user = loadUser();
+  if (!user) throw new Error('Entre no ListenBrainz primeiro.');
+  const name = encodeURIComponent(user.name);
+  const now = await lb(`/user/${name}/playing-now`);
+  if (now.payload?.listens?.length) return toTrack(now.payload.listens[0], true);
+  const data = await lb(`/user/${name}/listens?count=1`);
+  const listen = data.payload?.listens?.[0];
+  if (!listen) throw new Error('Nenhuma música no histórico do ListenBrainz (a importação pode ainda estar rodando).');
+  return toTrack(listen, false);
 }
 
 async function loadTrack() {
@@ -173,6 +162,7 @@ function renderTrack(track) {
     const img = document.createElement('img');
     img.src = track.image;
     img.alt = '';
+    img.onerror = () => img.remove();
     el.append(img);
   }
   const text = document.createElement('div');
@@ -180,21 +170,23 @@ function renderTrack(track) {
   strong.textContent = track.title;
   text.append(strong, document.createElement('br'),
     document.createTextNode(track.artist + (track.album ? ` · ${track.album}` : '')));
-  if (track.nowPlaying) {
-    text.append(document.createElement('br'), document.createTextNode('tocando agora'));
-  }
+  if (track.nowPlaying) text.append(document.createElement('br'), document.createTextNode('tocando agora'));
   el.append(text);
   el.hidden = false;
 }
 
 // ---------- Google / YouTube ----------
 function getTokenClient() {
-  const cfg = loadConfig();
-  if (!cfg.googleClientId) throw new Error('Preencha o Client ID do Google e clique em Salvar.');
+  const clientId = googleClientId();
+  if (!clientId) {
+    $('configBox').hidden = false;
+    $('configBox').open = true;
+    throw new Error('Falta o Client ID do Google (config.js ou Configuração).');
+  }
   if (!window.google?.accounts?.oauth2) throw new Error('A biblioteca de login do Google ainda não carregou. Tente de novo.');
   if (!state.tokenClient) {
     state.tokenClient = google.accounts.oauth2.initTokenClient({
-      client_id: cfg.googleClientId,
+      client_id: clientId,
       scope: YT_SCOPE,
       callback: (resp) => {
         if (resp.error) { log(`Google: ${resp.error_description || resp.error}`); return; }
@@ -244,8 +236,8 @@ async function createPlaylistWith(track) {
     params: { part: 'snippet,status' },
     body: {
       snippet: {
-        title: `Last.fm: ${track.artist} - ${track.title}`.slice(0, 150),
-        description: 'Criada pela prova de conceito Last.fm → YouTube Music.',
+        title: `ListenBrainz: ${track.artist} - ${track.title}`.slice(0, 150),
+        description: 'Criada pela prova de conceito ListenBrainz → YouTube Music.',
       },
       status: { privacyStatus: 'private' },
     },
@@ -272,12 +264,15 @@ function renderResult(playlist) {
 
 // ---------- UI ----------
 function updateUi() {
-  const session = loadSession();
-  $('lastfmStatus').textContent = session ? `Conectado como ${session.name}.` : 'Você ainda não entrou.';
-  $('lastfmLogin').hidden = !!session;
-  $('lastfmLogout').hidden = !session;
-  $('fetchTrack').hidden = !session;
-  $('googleLogin').disabled = !session;
+  const user = loadUser();
+  const mb = hasMusicBrainzLogin();
+  $('lbStatus').textContent = user ? `Conectado como ${user.name}.` : 'Você ainda não entrou.';
+  $('mbLogin').hidden = !!user || !mb;
+  $('usernameBox').hidden = !!user;
+  $('usernameLabel').textContent = mb ? 'Ou digite o usuário do ListenBrainz' : 'Usuário do ListenBrainz';
+  $('lbLogout').hidden = !user;
+  $('fetchTrack').hidden = !user;
+  $('googleLogin').disabled = !user;
   $('googleLogin').textContent = state.accessToken ? 'Conectado ao Google' : 'Entrar com Google';
   $('createPlaylist').disabled = !(state.accessToken && state.track);
 }
@@ -290,29 +285,42 @@ function guard(fn) {
   };
 }
 
-async function init() {
-  const local = loadLocalConfig();
-  $('lastfmKey').value = local.lastfmKey || '';
-  $('lastfmSecret').value = local.lastfmSecret || '';
-  $('googleClientId').value = local.googleClientId || '';
-  if (builtInComplete()) {
-    $('configBox').hidden = true; // app publicado já configurado: ninguém precisa colar nada
-  } else {
-    const cfg = loadConfig();
-    if (!cfg.lastfmKey || !(cfg.lastfmSecret || cfg.lastfmSignerUrl) || !cfg.googleClientId) $('configBox').open = true;
-  }
+function clearAll() {
+  localStorage.removeItem(CONFIG_KEY);
+  localStorage.removeItem(USER_KEY);
+  sessionStorage.removeItem(PKCE_KEY);
+  $('googleClientId').value = '';
+  if (state.accessToken && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.accessToken, () => {});
+  state.accessToken = null;
+  state.tokenClient = null;
+  state.track = null;
+  $('track').hidden = true;
+  $('result').hidden = true;
+  updateUi();
+  log('Dados apagados deste navegador e acesso ao Google revogado.');
+}
 
-  $('saveConfig').addEventListener('click', () => saveConfig());
-  $('clearConfig').addEventListener('click', () => clearConfig());
-  $('lastfmLogin').addEventListener('click', guard(async () => startLastfmLogin()));
-  $('lastfmLogout').addEventListener('click', () => lastfmLogout());
+async function init() {
+  $('googleClientId').value = loadLocalConfig().googleClientId || '';
+  if (!BUILT_IN.googleClientId) $('configBox').hidden = false;
+
+  $('saveConfig').addEventListener('click', () => {
+    localStorage.setItem(CONFIG_KEY, JSON.stringify({ googleClientId: $('googleClientId').value.trim() }));
+    state.tokenClient = null;
+    log('Configuração salva neste navegador.');
+  });
+  $('clearAll').addEventListener('click', clearAll);
+  $('mbLogin').addEventListener('click', guard(startMusicBrainzLogin));
+  $('useUsername').addEventListener('click', guard(async () => { useUsername(); await loadTrack(); }));
+  $('lbUser').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('useUsername').click(); });
+  $('lbLogout').addEventListener('click', logout);
   $('fetchTrack').addEventListener('click', guard(loadTrack));
   $('googleLogin').addEventListener('click', guard(async () => {
-    if (!loadSession()) throw new Error('Entre no Last.fm primeiro.');
+    if (!loadUser()) throw new Error('Entre no ListenBrainz primeiro.');
     getTokenClient().requestAccessToken();
   }));
   $('createPlaylist').addEventListener('click', guard(async () => {
-    if (!state.track) throw new Error('Busque a música no Last.fm primeiro.');
+    if (!state.track) throw new Error('Busque a música primeiro.');
     log('Criando a playlist...');
     const playlist = await createPlaylistWith(state.track);
     renderResult(playlist);
@@ -321,9 +329,9 @@ async function init() {
 
   updateUi();
   try {
-    const token = new URLSearchParams(location.search).get('token');
-    if (token) await finishLastfmLogin(token);
-    if (loadSession()) await loadTrack();
+    const params = new URLSearchParams(location.search);
+    if (params.has('code') || params.has('error')) await finishMusicBrainzLogin(params);
+    if (loadUser()) await loadTrack();
   } catch (e) {
     log(e.message);
   }

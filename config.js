@@ -1,11 +1,12 @@
-// Configuração pública do app publicado. Nada aqui é segredo: o shared secret do Last.fm fica só no Worker.
-// Com estes campos preenchidos, quem abre o app não precisa colar nada: só clica em Entrar.
+// Configuração pública do app publicado. Nada aqui é segredo.
 window.APP_CONFIG = {
-  // API key do Last.fm (pública: aparece na URL de login do Last.fm de qualquer forma).
-  lastfmApiKey: '',
-
-  // URL do Cloudflare Worker (pasta worker/) que assina o login do Last.fm com o shared secret.
-  lastfmSignerUrl: 'https://lastfm-ytmusic-auth.fabio-phms.workers.dev',
+  // App OAuth do MusicBrainz (as contas do ListenBrainz são contas do MusicBrainz).
+  // Crie em https://musicbrainz.org/account/applications como app de navegador (público).
+  // Sem isto, o app pede só o nome de usuário do ListenBrainz (as escutas são públicas).
+  musicbrainzClientId: '',
+  // Para apps públicos o MusicBrainz entrega um "client secret" que, pela documentação dele,
+  // não é tratado como segredo e pode ficar no código do app.
+  musicbrainzClientSecret: '',
 
   // Client ID OAuth do Google (público por natureza, protegido pelas origens autorizadas).
   googleClientId: '',

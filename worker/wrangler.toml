@@ -1,7 +1,0 @@
-name = "lastfm-ytmusic-auth"
-main = "index.js"
-compatibility_date = "2026-12-01"
-
-[vars]
-ALLOWED_ORIGIN = "https://phms.github.io"
-# LASTFM_API_KEY e LASTFM_SHARED_SECRET: defina com `npx wrangler secret put NOME`, nunca aqui.
