@@ -6,7 +6,7 @@
 (function (root) {
   const DB_NAME = 'forgotten-tracks';
   const STORE = 'history';
-  const SAVE_EVERY_PAGES = 10;
+  const SAVE_EVERY_PAGES = 5;
   const OPEN_TIMEOUT_MS = 4000; // alguns navegadores deixam o IndexedDB pendurado sem erro
 
   // Formato compacto guardado no cache (o mesmo que selection.js usa).
@@ -84,11 +84,13 @@
    * Garante no cache as escutas de fromTs até agora e devolve as que têm ts >= fromTs
    * (já no formato compacto). Só chama a API para os trechos que faltam.
    * totalCount (opcional): total de escutas da conta agora (GET /listen-count). Se mudou mais do que
-   * as escutas novas explicam, o histórico antigo mudou (importação ou exclusão) e o cache é refeito.
+   * as escutas novas explicam, o histórico antigo mudou (importação ou exclusão). O cache NÃO é refeito
+   * sozinho (durante uma importação isso releria tudo a cada análise); devolve `countDiff` para a tela
+   * avisar e oferecer reler tudo.
    */
   async function ensureHistory({ user, fromTs, nowTs, client, store, onProgress, signal, totalCount }) {
     let rec = await store.load(user);
-    let reset = false;
+    let countDiff = 0;
     if (rec && (typeof rec.fromTs !== 'number' || typeof rec.toTs !== 'number' || !Array.isArray(rec.listens))) rec = null;
     const calls = { newer: 0, older: 0 };
 
@@ -99,25 +101,24 @@
         onPage: () => { calls.newer += 1; },
         onProgress: ({ count, oldestTs }) => onProgress?.({ phase: 'newer', count, oldestTs }),
       }) : [];
-      const expected = typeof rec.totalAtSave === 'number' ? rec.totalAtSave + fresh.length : null;
-      if (typeof totalCount === 'number' && expected !== null && totalCount !== expected) {
-        rec = null; // mudou algo no passado: lê tudo de novo
-        reset = true;
-      } else if (fresh.length || nowTs > rec.toTs) {
+      const base = typeof rec.baseCount === 'number' ? rec.baseCount : rec.totalAtSave;
+      rec.newCount = (rec.newCount || 0) + fresh.length;
+      if (typeof totalCount === 'number' && typeof base === 'number') countDiff = totalCount - (base + rec.newCount);
+      if (fresh.length || nowTs > rec.toTs) {
         rec.listens.push(...fresh.map(compact));
         rec.toTs = Math.max(rec.toTs, nowTs);
-        if (typeof totalCount === 'number') rec.totalAtSave = totalCount;
         rec.savedAt = nowTs;
         await store.save(rec);
       }
     }
 
     if (!rec) {
-      rec = { user, fromTs: nowTs, toTs: nowTs, listens: [], savedAt: nowTs };
-      if (typeof totalCount === 'number') rec.totalAtSave = totalCount;
+      // baseCount: total da conta quando a leitura começou; as escutas novas lidas depois somam a ele.
+      rec = { user, fromTs: nowTs, toTs: nowTs, listens: [], savedAt: nowTs, newCount: 0 };
+      if (typeof totalCount === 'number') rec.baseCount = totalCount;
     }
     if (fromTs < rec.fromTs) await readOlder(rec, fromTs);
-    return { listens: rec.listens.filter((l) => l.ts >= fromTs), calls, record: rec, reset };
+    return { listens: rec.listens.filter((l) => l.ts >= fromTs), calls, record: rec, countDiff };
 
     // Lê de rec.fromTs para trás até targetFrom. Depois de cada página, o trecho [rec.fromTs, toTs)
     // está completo; grava a cada algumas páginas e no fim (também quando a leitura é cancelada).

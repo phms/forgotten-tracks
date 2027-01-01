@@ -74,3 +74,43 @@ test('acha a escuta mais antiga', async () => {
   const lb = createClient({ fetchImpl, ...fakeClock() });
   assert.strictEqual(await lb.oldestListenTs('u'), 42);
 });
+
+test('erro de rede e 5xx: tenta de novo com espera crescente', async () => {
+  const { fetchImpl } = fakeApi([mk(10), mk(20)]);
+  let n = 0;
+  const flaky = async (url, o) => {
+    n++;
+    if (n === 1) throw new TypeError('NetworkError when attempting to fetch resource.');
+    if (n === 2) return { status: 503, ok: false, statusText: '', headers: { get: () => null }, json: async () => ({}) };
+    return fetchImpl(url, o);
+  };
+  const clock = fakeClock();
+  const retries = [];
+  const lb = createClient({ fetchImpl: flaky, ...clock, onRetry: (r) => retries.push(r) });
+  const got = await lb.listensBetween('u', 0, 100);
+  assert.strictEqual(got.length, 2);
+  assert.deepStrictEqual(retries.map((r) => [r.problem, r.waitS]), [['erro de rede', 2], ['servidor respondeu 503', 5]]);
+});
+
+test('falha que persiste com página grande: tenta páginas menores', async () => {
+  const listens = [];
+  for (let i = 0; i < 300; i++) listens.push(mk(i + 1, i));
+  const { fetchImpl } = fakeApi(listens);
+  const sizes = [];
+  const bigFails = async (url, o) => {
+    const c = Number(new URL(url).searchParams.get('count'));
+    sizes.push(c);
+    if (c > 250) throw new TypeError('NetworkError');
+    return fetchImpl(url, o);
+  };
+  const lb = createClient({ fetchImpl: bigFails, ...fakeClock() });
+  const got = await lb.listensBetween('u', 0, 10 ** 9);
+  assert.strictEqual(got.length, 300);
+  assert.strictEqual(new Set(got.map((l) => l.listened_at)).size, 300);
+  assert.ok(sizes.includes(250));
+});
+
+test('desiste com mensagem em português depois das tentativas', async () => {
+  const lb = createClient({ fetchImpl: async () => { throw new TypeError('NetworkError'); }, ...fakeClock() });
+  await assert.rejects(lb.listensBetween('u', 0, 100), (e) => e.name === 'ListenBrainzUnavailable' && /Não consegui falar com o ListenBrainz/.test(e.message));
+});

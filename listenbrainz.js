@@ -4,27 +4,62 @@
 (function (root) {
   const API = 'https://api.listenbrainz.org/1';
   const PAGE = 1000;
+  const MIN_PAGE = 100;
   const MIN_INTERVAL_MS = 1000;
 
-  function createClient({ fetchImpl = (...a) => fetch(...a), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now() } = {}) {
+  // Erro quando o ListenBrainz não responde mesmo depois de várias tentativas.
+  class ListenBrainzUnavailable extends Error {
+    constructor(detail) {
+      super(`Não consegui falar com o ListenBrainz (${detail}). O que já foi lido está guardado; tente continuar em alguns minutos.`);
+      this.name = 'ListenBrainzUnavailable';
+      this.detail = detail;
+    }
+  }
+
+  // Esperas entre tentativas quando a rede cai ou o servidor responde 429/5xx (que no navegador
+  // muitas vezes aparecem só como "NetworkError", porque essas respostas vêm sem cabeçalho CORS).
+  const RETRY_WAITS_S = [2, 5, 10, 20, 40];
+
+  function createClient({ fetchImpl = (...a) => fetch(...a), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), onRetry } = {}) {
     let lastCall = 0;
 
     async function get(path, signal) {
-      for (let attempt = 0; attempt < 6; attempt++) {
+      let lastProblem = '';
+      for (let attempt = 0; attempt <= RETRY_WAITS_S.length; attempt++) {
         const wait = lastCall + MIN_INTERVAL_MS - now();
         if (wait > 0) await sleep(wait);
         if (signal?.aborted) throw new Error('Leitura cancelada.');
         lastCall = now();
-        const res = await fetchImpl(API + path, { signal });
-        const resetIn = Number(res.headers.get('X-RateLimit-Reset-In')) || 0;
-        const remaining = res.headers.get('X-RateLimit-Remaining');
-        if (res.status === 429) { await sleep(Math.max(resetIn, 2) * 1000); continue; }
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(`ListenBrainz (${res.status}): ${data.error || res.statusText}`);
-        if (remaining !== null && Number(remaining) <= 1 && resetIn > 0) await sleep(resetIn * 1000);
-        return data;
+        let res;
+        try {
+          res = await fetchImpl(API + path, { signal });
+        } catch (e) {
+          if (signal?.aborted) throw new Error('Leitura cancelada.');
+          lastProblem = 'erro de rede';
+        }
+        let retryIn = RETRY_WAITS_S[attempt];
+        if (res) {
+          const resetIn = Number(res.headers.get('X-RateLimit-Reset-In')) || 0;
+          const remaining = res.headers.get('X-RateLimit-Remaining');
+          if (res.status === 429 || res.status >= 500) {
+            lastProblem = res.status === 429 ? 'limite de requisições' : `servidor respondeu ${res.status}`;
+            if (res.status === 429 && resetIn) retryIn = Math.max(resetIn, 2);
+          } else {
+            const data = await res.json().catch(() => null);
+            if (data === null) {
+              lastProblem = 'resposta incompleta';
+            } else {
+              if (!res.ok) throw new Error(`ListenBrainz (${res.status}): ${data.error || res.statusText}`);
+              if (remaining !== null && Number(remaining) <= 1 && resetIn > 0) await sleep(resetIn * 1000);
+              return data;
+            }
+          }
+        }
+        if (attempt === RETRY_WAITS_S.length) break;
+        onRetry?.({ attempt: attempt + 1, waitS: retryIn, problem: lastProblem });
+        await sleep(retryIn * 1000);
       }
-      throw new Error('ListenBrainz: limite de requisições atingido várias vezes. Tente de novo em alguns minutos.');
+      throw new ListenBrainzUnavailable(lastProblem);
     }
 
     // Data (segundos) da escuta mais antiga do usuário.
@@ -50,8 +85,16 @@
       const u = encodeURIComponent(user);
       const out = [];
       let maxTs = toTs;
+      let size = PAGE;
       for (;;) {
-        const d = await get(`/user/${u}/listens?max_ts=${maxTs}&count=${PAGE}`, signal);
+        let d;
+        try {
+          d = await get(`/user/${u}/listens?max_ts=${maxTs}&count=${size}`, signal);
+        } catch (e) {
+          // Se a falha persiste com páginas grandes, tenta páginas menores antes de desistir.
+          if (e instanceof ListenBrainzUnavailable && size > MIN_PAGE) { size = Math.max(MIN_PAGE, Math.floor(size / 4)); continue; }
+          throw e;
+        }
         const page = d.payload?.listens || [];
         if (!page.length) { onPage?.([], fromTs); break; }
         const oldest = Math.min(...page.map((l) => l.listened_at));
@@ -59,13 +102,13 @@
         let nextMax = oldest;
         // Página cheia: escutas com o mesmo segundo podem ter ficado metade aqui, metade na próxima.
         // Descarta as do segundo mais antigo e pede de novo a partir dele (max_ts é exclusivo).
-        if (page.length === PAGE && page.some((l) => l.listened_at !== oldest)) {
+        if (page.length === size && page.some((l) => l.listened_at !== oldest)) {
           keep = page.filter((l) => l.listened_at !== oldest);
           nextMax = oldest + 1;
         }
         const inRange = keep.filter((l) => l.listened_at >= fromTs);
         out.push(...inRange);
-        const done = inRange.length < keep.length || oldest < fromTs || page.length < PAGE;
+        const done = inRange.length < keep.length || oldest < fromTs || page.length < size;
         onPage?.(inRange, done ? fromTs : nextMax);
         onProgress?.({ count: out.length, oldestTs: oldest });
         if (done) break;
@@ -77,7 +120,7 @@
     return { get, oldestListenTs, listensBetween };
   }
 
-  const api = { createClient, PAGE };
+  const api = { createClient, PAGE, ListenBrainzUnavailable };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.ListenBrainz = api;
 })(typeof window !== 'undefined' ? window : globalThis);

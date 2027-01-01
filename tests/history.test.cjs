@@ -50,7 +50,7 @@ test('escutas novas: lê só o trecho depois da última visita', async () => {
   assert.strictEqual(r.calls.older, 0);
   assert.strictEqual(r.listens.length, 1502);
   assert.strictEqual(new Set(ids(r.listens)).size, 1502, 'sem repetir');
-  assert.strictEqual(r.reset, false);
+  assert.strictEqual(r.countDiff, 0);
 });
 
 test('período ampliado para trás: lê só o que falta', async () => {
@@ -88,15 +88,28 @@ test('leitura interrompida guarda só o que foi lido por completo', async () => 
   assert.strictEqual(new Set(ids(r.listens)).size, 5000);
 });
 
-test('escutas antigas importadas depois: refaz o cache', async () => {
+test('importação trouxe escutas antigas: avisa a diferença, não relê sozinho', async () => {
   const api = fakeApi(history(500, 10000, 10));
   const client = createClient({ fetchImpl: api.fetchImpl, ...clock() });
   const store = memoryStore();
   await ensureHistory({ user: 'u', fromTs: 0, nowTs: 20000, client, store, totalCount: 500 });
-  api.db.push(L(5000, 'importada'));
-  const r = await ensureHistory({ user: 'u', fromTs: 0, nowTs: 20000, client, store, totalCount: 501 });
+  api.db.push(L(5000, 'importada'), L(5001, 'importada2'));
+  api.db.push(L(20500, 'nova'));
+  const before = api.calls.length;
+  const r = await ensureHistory({ user: 'u', fromTs: 0, nowTs: 21000, client, store, totalCount: 503 });
+  assert.strictEqual(api.calls.length - before, 1, 'só o trecho novo, sem reler tudo');
+  assert.strictEqual(r.countDiff, 2, 'duas escutas antigas a mais');
   assert.strictEqual(r.listens.length, 501);
-  assert.ok(r.listens.some((l) => l.title === 'Timportada'));
+  // na análise seguinte, sem mudança nova, continua sem reler e o aviso segue igual
+  const r2 = await ensureHistory({ user: 'u', fromTs: 0, nowTs: 21000, client, store, totalCount: 503 });
+  assert.strictEqual(api.calls.length - before, 1);
+  assert.strictEqual(r2.countDiff, 2);
+  // reler tudo (o botão apaga o guardado): inclui as importadas e zera a diferença
+  await store.clear('u');
+  const r3 = await ensureHistory({ user: 'u', fromTs: 0, nowTs: 21000, client, store, totalCount: 503 });
+  assert.strictEqual(r3.listens.length, 503);
+  const r4 = await ensureHistory({ user: 'u', fromTs: 0, nowTs: 21000, client, store, totalCount: 503 });
+  assert.strictEqual(r4.countDiff, 0);
 });
 
 test('cache separado por usuário', async () => {

@@ -24,8 +24,13 @@ const state = {
   abort: null,
 };
 // ?demo na URL: histórico inventado, sem chamar o ListenBrainz (para testar a página).
-const DEMO = new URLSearchParams(location.search).has('demo');
-const lbClient = DEMO ? demoClient() : ListenBrainz.createClient();
+const DEMO_PARAMS = new URLSearchParams(location.search);
+const DEMO = DEMO_PARAMS.has('demo');
+// No ListenBrainz: quando uma chamada falha, o cliente espera e tenta de novo; a espera aparece na tela.
+const onRetry = ({ attempt, waitS, problem }) => {
+  $('progress').textContent = `O ListenBrainz não respondeu (${problem}). Tentando de novo em ${waitS} s (tentativa ${attempt})...`;
+};
+const lbClient = DEMO ? demoClient() : ListenBrainz.createClient({ onRetry });
 // Histórico guardado no navegador (IndexedDB); se não der para guardar, fica só na memória da aba.
 const historyStore = DEMO ? ForgottenHistory.memoryStore() : ForgottenHistory.resilientStore(ForgottenHistory.indexedDbStore(), {
   onFallback: (e) => log(`Não consegui guardar o histórico neste navegador (${e.message}). Ele fica só enquanto a aba estiver aberta.`),
@@ -52,11 +57,24 @@ function demoClient() {
     listens.push({ listened_at: t, track_metadata: { artist_name: artist, track_name: title, ...(extra || {}) } });
   }
   listens.sort((a, b) => b.listened_at - a.listened_at);
+  // ?demo&falha: a primeira leitura longa cai no meio (como uma queda de rede), para testar o "Continuar".
+  // ?demo&importa: o total da conta tem escutas antigas a mais (como durante uma importação).
+  let failOnce = DEMO_PARAMS.has('falha');
+  const extraCount = DEMO_PARAMS.has('importa') ? 1234 : 0;
   return {
-    async get(path) { return { payload: { count: listens.length } }; },
+    async get(path) { return { payload: { count: listens.length + extraCount } }; },
     async oldestListenTs() { return listens[listens.length - 1].listened_at; },
     async listensBetween(user, fromTs, toTs, { onPage, onProgress } = {}) {
       const out = listens.filter((l) => l.listened_at >= fromTs && l.listened_at < toTs);
+      if (failOnce && out.length > 200) {
+        failOnce = false;
+        const half = out.slice(0, Math.floor(out.length / 2));
+        const covered = half[half.length - 1].listened_at;
+        onPage?.(half.filter((l) => l.listened_at > covered), covered + 1);
+        onRetry({ attempt: 1, waitS: 2, problem: 'erro de rede' });
+        await new Promise((r) => setTimeout(r, 1500));
+        throw new ListenBrainz.ListenBrainzUnavailable('erro de rede');
+      }
       onPage?.(out, fromTs);
       onProgress?.({ count: out.length, oldestTs: fromTs });
       return out;
@@ -166,6 +184,8 @@ function resetAnalysis() {
   $('result').hidden = true;
   $('progress').textContent = '';
   $('ytProgress').textContent = '';
+  $('readError').hidden = true;
+  $('countNotice').hidden = true;
 }
 
 function logout() {
@@ -278,7 +298,7 @@ async function listensFrom(fromTs, signal) {
     const c = await lbClient.get(`/user/${encodeURIComponent(user)}/listen-count`, signal);
     if (typeof c.payload?.count === 'number') totalCount = c.payload.count;
   } catch (e) {
-    if (signal?.aborted) throw e;
+    if (signal?.aborted || e.name === 'ListenBrainzUnavailable') throw e;
   }
   const result = await ForgottenHistory.ensureHistory({
     user, fromTs, nowTs, totalCount, signal,
@@ -290,11 +310,38 @@ async function listensFrom(fromTs, signal) {
         : `Lendo seu histórico: ${count.toLocaleString('pt-BR')} escutas novas lidas, já em ${fmtDate(oldestTs)}...`;
     },
   });
-  if (result.reset) log('Seu histórico no ListenBrainz mudou (importação ou exclusão), então li tudo de novo.');
+  showCountNotice(result.countDiff);
   const read = result.calls.newer + result.calls.older;
   if (!DEMO) log(read ? `Li ${read} ${read === 1 ? 'página' : 'páginas'} da API; o resto veio do histórico guardado.` : 'Tudo veio do histórico guardado, sem chamar a API.');
   showCacheInfo(result.record);
   return result.listens;
+}
+
+// O total da conta mudou além das escutas novas: escutas antigas entraram (importação) ou saíram.
+// Não relê sozinho (durante uma importação isso leria tudo a cada análise); oferece reler tudo.
+function showCountNotice(diff) {
+  const box = $('countNotice');
+  if (!diff) { box.hidden = true; return; }
+  const n = Math.abs(diff).toLocaleString('pt-BR');
+  $('countNoticeMsg').textContent = diff > 0
+    ? `Seu ListenBrainz tem ${n} escutas antigas que não estão no histórico guardado (uma importação pode estar rodando). A análise usou o que já estava guardado. Quando a importação terminar, use "Reler tudo" para incluí-las.`
+    : `Seu ListenBrainz tem ${n} escutas a menos do que o histórico guardado (algo foi apagado lá). Use "Reler tudo" para atualizar.`;
+  box.hidden = false;
+}
+
+// Leitura interrompida (rede ou ListenBrainz fora do ar): o que foi lido fica guardado.
+function showReadError(e) {
+  const stopped = e.name === 'ListenBrainzUnavailable' || e instanceof TypeError;
+  $('readErrorMsg').textContent = stopped
+    ? `A leitura parou: ${e.message.replace(/^Não consegui/, 'não consegui')}`
+    : `A leitura parou: ${e.message}`;
+  $('readError').hidden = false;
+}
+
+async function rereadAll() {
+  await forgetHistory();
+  $('countNotice').hidden = true;
+  await analyze();
 }
 
 function showCacheInfo(rec) {
@@ -334,11 +381,19 @@ async function analyze() {
   const { startTs, endTs } = periodTs();
   state.abort = new AbortController();
   $('cancel').hidden = false;
+  $('readError').hidden = true;
   updateUi();
   try {
     state.listens = await listensFrom(startTs, state.abort.signal);
     state.range = { startTs, endTs };
     select(opts);
+  } catch (e) {
+    if (state.abort?.signal.aborted) throw e;
+    const user = loadUser();
+    if (user) historyStore.load(user.name).then(showCacheInfo, () => {});
+    showReadError(e);
+    $('progress').textContent = '';
+    log(e.message);
   } finally {
     state.abort = null;
     $('cancel').hidden = true;
@@ -626,6 +681,8 @@ async function init() {
   }
   $('cancel').addEventListener('click', () => state.abort?.abort());
   $('forgetHistory').addEventListener('click', guard(forgetHistory));
+  $('resumeRead').addEventListener('click', guard(analyze));
+  $('rereadAll').addEventListener('click', guard(rereadAll));
   $('googleLogin').addEventListener('click', guard(async () => {
     getTokenClient().requestAccessToken();
   }));
