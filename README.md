@@ -1,8 +1,10 @@
-# ListenBrainz → YouTube Music
+# Forgotten Tracks
 
-Prova de conceito: um app web que roda **só no navegador**. Você entra com a sua conta do ListenBrainz, depois no Google, e o app cria uma playlist privada no YouTube Music com a última música que você ouviu.
+Gerador de playlists no YouTube Music com músicas que você não escuta faz muito tempo, a partir do seu histórico no ListenBrainz.
 
-Endereço (GitHub Pages): https://phms.github.io/lastfm-ytmusic/
+Esta é a prova de conceito: um app web que roda **só no navegador**. Você entra com a sua conta do ListenBrainz, depois no Google, e o app cria uma playlist privada no YouTube Music com a última música que você ouviu.
+
+Endereço (GitHub Pages): https://phms.github.io/forgotten-tracks/
 
 Não há servidor nem banco de dados. O nome da conta do ListenBrainz fica só no `localStorage` do navegador de quem usa. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
 
@@ -22,7 +24,7 @@ Tudo vai em `config.js`. Nenhum desses valores é segredo.
 ### 1. App OAuth do MusicBrainz (opcional, para o botão "Entrar com MusicBrainz")
 1. Entre em https://musicbrainz.org/account/applications e registre um app novo.
 2. Tipo: aplicação pública (web app que roda no navegador).
-3. **Callback URI:** `https://phms.github.io/lastfm-ytmusic/` (e `http://localhost:8000/` se quiser testar local).
+3. **Callback URI:** `https://phms.github.io/forgotten-tracks/` (e `http://localhost:8000/` se quiser testar local).
 4. Copie o **Client ID** para `musicbrainzClientId` e o **Client Secret** para `musicbrainzClientSecret`. Para apps públicos, a documentação do MusicBrainz diz que esse "secret" não é tratado como segredo e pode ficar no código.
 
 Sem isso, o app funciona do mesmo jeito pedindo o nome de usuário do ListenBrainz.
@@ -40,7 +42,7 @@ A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist 
 ### 3. GitHub Pages
 1. O repositório precisa ser público no plano gratuito do GitHub.
 2. **Settings → Pages → Build and deployment**: *Deploy from a branch*, branch `main`, pasta `/ (root)`, **Save**.
-3. Em um ou dois minutos o app fica em https://phms.github.io/lastfm-ytmusic/. Cada commit na `main` publica de novo.
+3. Em um ou dois minutos o app fica em https://phms.github.io/forgotten-tracks/. Cada commit na `main` publica de novo.
 
 ## Uso
 1. **Entrar com MusicBrainz** (ou digite o usuário do ListenBrainz). O app mostra a última música.
@@ -51,8 +53,8 @@ A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist 
 
 ## Rodar na sua máquina
 ```bash
-git clone https://github.com/phms/lastfm-ytmusic.git
-cd lastfm-ytmusic
+git clone https://github.com/phms/forgotten-tracks.git
+cd forgotten-tracks
 python3 -m http.server 8000
 ```
 Abra http://localhost:8000. Abrir o `index.html` direto do disco (`file://`) não funciona com os logins.

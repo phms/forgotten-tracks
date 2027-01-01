@@ -1,4 +1,4 @@
-// Prova de conceito: última música do ListenBrainz -> nova playlist no YouTube (YouTube Music).
+// Forgotten Tracks, prova de conceito: última música do ListenBrainz -> nova playlist no YouTube (YouTube Music).
 // Roda 100% no navegador. A configuração pública vem de config.js; nada vai para servidor próprio.
 
 const LB_API = 'https://api.listenbrainz.org/1';
@@ -236,8 +236,8 @@ async function createPlaylistWith(track) {
     params: { part: 'snippet,status' },
     body: {
       snippet: {
-        title: `ListenBrainz: ${track.artist} - ${track.title}`.slice(0, 150),
-        description: 'Criada pela prova de conceito ListenBrainz → YouTube Music.',
+        title: `Forgotten Tracks: ${track.artist} - ${track.title}`.slice(0, 150),
+        description: 'Criada pelo Forgotten Tracks (prova de conceito).',
       },
       status: { privacyStatus: 'private' },
     },
