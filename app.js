@@ -1,7 +1,7 @@
-// Forgotten Tracks, prova de conceito: última música do ListenBrainz -> nova playlist no YouTube (YouTube Music).
+// Forgotten Tracks: músicas mais ouvidas num período e não ouvidas desde então -> playlist no YouTube Music.
 // Roda 100% no navegador. A configuração pública vem de config.js; nada vai para servidor próprio.
+// A lógica de seleção está em selection.js e a leitura do histórico em listenbrainz.js (com testes em tests/).
 
-const LB_API = 'https://api.listenbrainz.org/1';
 const MB_AUTHORIZE = 'https://musicbrainz.org/oauth2/authorize';
 const MB_TOKEN = 'https://musicbrainz.org/oauth2/token';
 const MB_USERINFO = 'https://musicbrainz.org/oauth2/userinfo';
@@ -13,7 +13,16 @@ const PKCE_KEY = 'lb-ytmusic-pkce';
 
 const BUILT_IN = window.APP_CONFIG || {};
 const $ = (id) => document.getElementById(id);
-const state = { track: null, accessToken: null, tokenClient: null };
+const state = {
+  accessToken: null, tokenClient: null,
+  oldestTs: null,           // primeira escuta do usuário (segundos)
+  cache: null,              // { user, fromTs, listens } escutas já lidas de fromTs até agora
+  tracks: [],               // resultado da análise
+  range: null,              // { startTs, endTs } da análise mostrada
+  abort: null,
+};
+const lbClient = ListenBrainz.createClient();
+const DAY = 86400;
 
 function log(msg) {
   const time = new Date().toLocaleTimeString();
@@ -108,71 +117,126 @@ function useUsername() {
   log(`Usando o usuário ${name}.`);
 }
 
+function resetAnalysis() {
+  state.oldestTs = null;
+  state.cache = null;
+  state.tracks = [];
+  state.range = null;
+  $('tracks').hidden = true;
+  $('result').hidden = true;
+  $('progress').textContent = '';
+  $('ytProgress').textContent = '';
+}
+
 function logout() {
   localStorage.removeItem(USER_KEY);
-  state.track = null;
-  $('track').hidden = true;
-  $('result').hidden = true;
+  resetAnalysis();
   updateUi();
   log('Saiu neste navegador.');
 }
 
-// ---------- ListenBrainz ----------
-async function lb(path) {
-  const res = await fetch(LB_API + path);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`ListenBrainz (${res.status}): ${data.error || res.statusText}`);
-  return data;
-}
+// ---------- Período ----------
+const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
+const startOfDay = (ts) => { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0); return Math.floor(d.getTime() / 1000); };
 
-function toTrack(listen, nowPlaying) {
-  const m = listen.track_metadata || {};
-  const caa = m.mbid_mapping?.caa_release_mbid;
-  return {
-    artist: m.artist_name || '',
-    title: m.track_name || '',
-    album: m.release_name || '',
-    image: caa ? `https://coverartarchive.org/release/${encodeURIComponent(caa)}/front-250` : '',
-    nowPlaying,
-  };
-}
+// Os sliders andam em dias, do dia da primeira escuta até hoje.
+function dayToStartTs(day) { return startOfDay(state.oldestTs) + day * DAY; }
+function dayToEndTs(day) { return dayToStartTs(day) + DAY - 1; }
 
-async function fetchLastTrack() {
-  const user = loadUser();
-  if (!user) throw new Error('Entre no ListenBrainz primeiro.');
-  const name = encodeURIComponent(user.name);
-  const now = await lb(`/user/${name}/playing-now`);
-  if (now.payload?.listens?.length) return toTrack(now.payload.listens[0], true);
-  const data = await lb(`/user/${name}/listens?count=1`);
-  const listen = data.payload?.listens?.[0];
-  if (!listen) throw new Error('Nenhuma música no histórico do ListenBrainz (a importação pode ainda estar rodando).');
-  return toTrack(listen, false);
-}
-
-async function loadTrack() {
-  state.track = await fetchLastTrack();
-  renderTrack(state.track);
-  log(`Última música: ${state.track.artist} - ${state.track.title}`);
-}
-
-function renderTrack(track) {
-  const el = $('track');
-  el.replaceChildren();
-  if (track.image) {
-    const img = document.createElement('img');
-    img.src = track.image;
-    img.alt = '';
-    img.onerror = () => img.remove();
-    el.append(img);
+function setupSliders() {
+  const totalDays = Math.max(0, Math.round((startOfDay(Date.now() / 1000) - startOfDay(state.oldestTs)) / DAY));
+  for (const id of ['startRange', 'endRange']) {
+    $(id).min = 0;
+    $(id).max = totalDays;
+    $(id).step = 1;
   }
-  const text = document.createElement('div');
-  const strong = document.createElement('strong');
-  strong.textContent = track.title;
-  text.append(strong, document.createElement('br'),
-    document.createTextNode(track.artist + (track.album ? ` · ${track.album}` : '')));
-  if (track.nowPlaying) text.append(document.createElement('br'), document.createTextNode('tocando agora'));
-  el.append(text);
-  el.hidden = false;
+  $('startRange').value = 0;
+  $('endRange').value = Math.max(0, totalDays - 365); // padrão: até um ano atrás
+  updateSliderLabels();
+}
+
+function updateSliderLabels(ev) {
+  let a = Number($('startRange').value);
+  let b = Number($('endRange').value);
+  if (a > b) { // não deixa um passar do outro
+    if (ev?.target?.id === 'startRange') $('startRange').value = a = b; else $('endRange').value = b = a;
+  }
+  $('startLabel').textContent = fmtDate(dayToStartTs(a));
+  $('endLabel').textContent = fmtDate(dayToEndTs(b));
+}
+
+async function loadOldest() {
+  const user = loadUser();
+  $('progress').textContent = 'Procurando sua primeira escuta no ListenBrainz...';
+  state.oldestTs = await lbClient.oldestListenTs(user.name);
+  if (!state.oldestTs) {
+    $('progress').textContent = 'Ainda não há escutas nessa conta do ListenBrainz (a importação pode estar rodando).';
+    return;
+  }
+  setupSliders();
+  $('progress').textContent = `Sua primeira escuta é de ${fmtDate(state.oldestTs)}.`;
+  updateUi();
+}
+
+// ---------- Análise ----------
+// Lê as escutas do início do período até agora (o que vem depois do fim também importa: tira músicas).
+// Guarda o que já leu, para mudar o período sem ler tudo de novo.
+async function listensFrom(fromTs, signal) {
+  const user = loadUser().name;
+  const nowTs = Math.floor(Date.now() / 1000) + 60;
+  let cache = state.cache && state.cache.user === user ? state.cache : null;
+  const progress = ({ count, oldestTs }) => {
+    const total = count + (cache ? cache.listens.length : 0);
+    $('progress').textContent = `Lendo seu histórico: ${total.toLocaleString('pt-BR')} escutas lidas, já em ${fmtDate(oldestTs)}...`;
+  };
+  if (!cache) {
+    const listens = await lbClient.listensBetween(user, fromTs, nowTs, { onProgress: progress, signal });
+    cache = { user, fromTs, listens };
+  } else if (fromTs < cache.fromTs) {
+    const older = await lbClient.listensBetween(user, fromTs, cache.fromTs, { onProgress: progress, signal });
+    cache = { user, fromTs, listens: cache.listens.concat(older) };
+  }
+  state.cache = cache;
+  return cache.listens.filter((l) => l.listened_at >= fromTs);
+}
+
+async function analyze() {
+  const startTs = dayToStartTs(Number($('startRange').value));
+  const endTs = dayToEndTs(Number($('endRange').value));
+  state.abort = new AbortController();
+  $('cancel').hidden = false;
+  updateUi();
+  try {
+    const raw = await listensFrom(startTs, state.abort.signal);
+    const listens = raw.map(ForgottenSelection.fromListenBrainz);
+    state.tracks = ForgottenSelection.selectForgotten(listens, startTs, endTs, 10);
+    state.range = { startTs, endTs };
+    const inWindow = listens.filter((l) => l.ts <= endTs).length;
+    $('progress').textContent = `${listens.length.toLocaleString('pt-BR')} escutas lidas, ${inWindow.toLocaleString('pt-BR')} no período.` +
+      (state.tracks.length ? '' : ' Nenhuma música do período ficou sem ser ouvida depois dele.');
+    renderTracks();
+    $('result').hidden = true;
+  } finally {
+    state.abort = null;
+    $('cancel').hidden = true;
+  }
+}
+
+function renderTracks() {
+  const ol = $('tracks');
+  ol.replaceChildren();
+  for (const t of state.tracks) {
+    const li = document.createElement('li');
+    const strong = document.createElement('strong');
+    strong.textContent = t.title;
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = `${t.plays} ${t.plays === 1 ? 'escuta' : 'escutas'} no período · última em ${fmtDate(t.lastPlayed)}` +
+      (t.spellings > 1 ? ` · ${t.spellings} grafias juntadas` : '');
+    li.append(strong, document.createTextNode(` · ${t.artist}`), meta);
+    ol.append(li);
+  }
+  ol.hidden = !state.tracks.length;
 }
 
 // ---------- Google / YouTube ----------
@@ -228,25 +292,39 @@ async function findVideo(track) {
   return { id: item.id.videoId, title: item.snippet.title };
 }
 
-async function createPlaylistWith(track) {
-  const video = await findVideo(track);
-  log(`Vídeo encontrado: ${video.title}`);
+// Cota da YouTube Data API (padrão 10.000 unidades/dia): cada busca custa 100, criar a playlist 50
+// e cada música adicionada 50. Dez músicas: cerca de 1.550 unidades.
+async function createPlaylistWith(tracks, range) {
   const playlist = await yt('/playlists', {
     method: 'POST',
     params: { part: 'snippet,status' },
     body: {
       snippet: {
-        title: `Forgotten Tracks: ${track.artist} - ${track.title}`.slice(0, 150),
-        description: 'Criada pelo Forgotten Tracks (prova de conceito).',
+        title: `Forgotten Tracks: ${fmtDate(range.startTs)} a ${fmtDate(range.endTs)}`.slice(0, 150),
+        description: 'Músicas mais ouvidas nesse período e não ouvidas desde então. Criada pelo Forgotten Tracks.',
       },
       status: { privacyStatus: 'private' },
     },
   });
-  await yt('/playlistItems', {
-    method: 'POST',
-    params: { part: 'snippet' },
-    body: { snippet: { playlistId: playlist.id, resourceId: { kind: 'youtube#video', videoId: video.id } } },
-  });
+  const missing = [];
+  let added = 0;
+  for (const [i, t] of tracks.entries()) {
+    $('ytProgress').textContent = `Procurando no YouTube ${i + 1} de ${tracks.length}: ${t.artist} - ${t.title}`;
+    try {
+      const video = await findVideo(t);
+      await yt('/playlistItems', {
+        method: 'POST',
+        params: { part: 'snippet' },
+        body: { snippet: { playlistId: playlist.id, resourceId: { kind: 'youtube#video', videoId: video.id } } },
+      });
+      added += 1;
+    } catch (e) {
+      if (/\(403\)/.test(e.message)) throw e; // cota ou permissão: não adianta seguir
+      missing.push(`${t.artist} - ${t.title}`);
+    }
+  }
+  $('ytProgress').textContent = `${added} de ${tracks.length} músicas adicionadas.` +
+    (missing.length ? ` Não achei no YouTube: ${missing.join('; ')}.` : '');
   return playlist;
 }
 
@@ -266,22 +344,25 @@ function renderResult(playlist) {
 function updateUi() {
   const user = loadUser();
   const mb = hasMusicBrainzLogin();
+  const busy = !!state.abort;
   $('lbStatus').textContent = user ? `Conectado como ${user.name}.` : 'Você ainda não entrou.';
   $('mbLogin').hidden = !!user || !mb;
   $('usernameBox').hidden = !!user;
   $('usernameLabel').textContent = mb ? 'Ou digite o usuário do ListenBrainz' : 'Usuário do ListenBrainz';
   $('lbLogout').hidden = !user;
-  $('fetchTrack').hidden = !user;
-  $('googleLogin').disabled = !user;
+  $('periodBox').hidden = !user;
+  $('analyze').disabled = busy || !state.oldestTs;
+  $('startRange').disabled = $('endRange').disabled = busy || !state.oldestTs;
+  $('playlistBox').hidden = !state.tracks.length;
   $('googleLogin').textContent = state.accessToken ? 'Conectado ao Google' : 'Entrar com Google';
-  $('createPlaylist').disabled = !(state.accessToken && state.track);
+  $('createPlaylist').disabled = !(state.accessToken && state.tracks.length);
 }
 
 function guard(fn) {
   return async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
-    try { await fn(); } catch (e) { log(e.message); } finally { btn.disabled = false; updateUi(); }
+    try { await fn(); } catch (e) { log(e.message); $('progress').textContent = e.message; } finally { btn.disabled = false; updateUi(); }
   };
 }
 
@@ -293,9 +374,7 @@ function clearAll() {
   if (state.accessToken && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.accessToken, () => {});
   state.accessToken = null;
   state.tokenClient = null;
-  state.track = null;
-  $('track').hidden = true;
-  $('result').hidden = true;
+  resetAnalysis();
   updateUi();
   log('Dados apagados deste navegador e acesso ao Google revogado.');
 }
@@ -311,18 +390,20 @@ async function init() {
   });
   $('clearAll').addEventListener('click', clearAll);
   $('mbLogin').addEventListener('click', guard(startMusicBrainzLogin));
-  $('useUsername').addEventListener('click', guard(async () => { useUsername(); await loadTrack(); }));
+  $('useUsername').addEventListener('click', guard(async () => { useUsername(); updateUi(); await loadOldest(); }));
   $('lbUser').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('useUsername').click(); });
   $('lbLogout').addEventListener('click', logout);
-  $('fetchTrack').addEventListener('click', guard(loadTrack));
+  $('startRange').addEventListener('input', updateSliderLabels);
+  $('endRange').addEventListener('input', updateSliderLabels);
+  $('analyze').addEventListener('click', guard(analyze));
+  $('cancel').addEventListener('click', () => state.abort?.abort());
   $('googleLogin').addEventListener('click', guard(async () => {
-    if (!loadUser()) throw new Error('Entre no ListenBrainz primeiro.');
     getTokenClient().requestAccessToken();
   }));
   $('createPlaylist').addEventListener('click', guard(async () => {
-    if (!state.track) throw new Error('Busque a música primeiro.');
+    if (!state.tracks.length) throw new Error('Encontre as músicas primeiro.');
     log('Criando a playlist...');
-    const playlist = await createPlaylistWith(state.track);
+    const playlist = await createPlaylistWith(state.tracks, state.range);
     renderResult(playlist);
     log('Playlist criada (privada).');
   }));
@@ -331,9 +412,11 @@ async function init() {
   try {
     const params = new URLSearchParams(location.search);
     if (params.has('code') || params.has('error')) await finishMusicBrainzLogin(params);
-    if (loadUser()) await loadTrack();
+    updateUi();
+    if (loadUser()) await loadOldest();
   } catch (e) {
     log(e.message);
+    $('progress').textContent = e.message;
   }
   updateUi();
 }

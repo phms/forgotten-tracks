@@ -2,18 +2,29 @@
 
 Gerador de playlists no YouTube Music com músicas que você não escuta faz muito tempo, a partir do seu histórico no ListenBrainz.
 
-Esta é a prova de conceito: um app web que roda **só no navegador**. Você entra com a sua conta do ListenBrainz, depois no Google, e o app cria uma playlist privada no YouTube Music com a última música que você ouviu.
+Um app web que roda **só no navegador**. Você entra com a sua conta do ListenBrainz, escolhe um período num slider e o app mostra as 10 músicas que você mais ouviu nesse período e não ouviu nenhuma vez do fim do período até hoje. Depois você entra no Google e ele cria uma playlist privada no YouTube Music com elas.
 
 Endereço (GitHub Pages): https://phms.github.io/forgotten-tracks/
 
-Não há servidor nem banco de dados. O nome da conta do ListenBrainz fica só no `localStorage` do navegador de quem usa. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
+Não há servidor nem banco de dados. O nome da conta do ListenBrainz fica só no `localStorage` do navegador de quem usa, e o histórico lido fica só na memória da aba. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
 
 ## Como funciona
 
-1. **ListenBrainz:** as escutas no ListenBrainz são públicas, então basta saber o nome da conta. O app lê `GET /1/user/{usuário}/playing-now` e, se nada estiver tocando, `GET /1/user/{usuário}/listens?count=1` em `api.listenbrainz.org`. Nenhum token é necessário.
-2. **Entrar com MusicBrainz:** contas do ListenBrainz são contas do MusicBrainz. O botão faz o login OAuth2 do MusicBrainz com PKCE, direto do navegador, só para descobrir o nome da conta (escopo `profile`) sem a pessoa digitar nada. Se o login não estiver configurado ou falhar, o app mostra um campo para digitar o usuário do ListenBrainz.
-3. **Google:** login com Google Identity Services (fluxo de token no navegador), escopo `youtube`.
-4. **YouTube Music:** o YouTube Music não tem API pública. As playlists dele são playlists do YouTube, então o app usa a YouTube Data API v3: busca o vídeo (`search.list`), cria a playlist (`playlists.insert`, privada) e adiciona o vídeo (`playlistItems.insert`). A playlist aparece no YouTube Music.
+1. **Conta:** as escutas no ListenBrainz são públicas, então basta o nome da conta. O botão **Entrar com MusicBrainz** (OAuth2 com PKCE, escopo `profile`) só serve para descobrir esse nome sem digitar; sem ele, o app pede o usuário.
+2. **Período:** o slider vai do dia da primeira escuta do usuário até hoje. A primeira escuta vem do campo `oldest_listen_ts` de `GET /1/user/{usuário}/listens`; se ele não vier, o app pede `min_ts=0&count=1`.
+3. **Leitura do histórico (`listenbrainz.js`):** lê `GET /1/user/{usuário}/listens?max_ts=…&count=1000` do presente até o início do período, 1000 escutas por chamada, no máximo uma chamada por segundo (pedido da API), esperando quando recebe 429 ou quando `X-RateLimit-Remaining` acaba. A tela mostra quantas escutas já leu e até que data. Um histórico de 100 mil escutas leva perto de 2 minutos. O que já foi lido fica na memória: mudar o período para mais tarde não lê de novo, e para mais cedo lê só o que falta.
+4. **Seleção (`selection.js`):** conta as escutas de cada música dentro do período (do início do primeiro dia ao fim do último) e descarta qualquer música com pelo menos uma escuta depois do fim do período. Ordena por número de escutas e, no empate, pela escuta mais recente dentro do período. Fica com as 10 primeiras.
+5. **Mesma música, grafias diferentes:** duas escutas contam como a mesma música quando têm o mesmo `recording_mbid` do MusicBrainz, ou quando artista e título batem depois de normalizar: sem acentos, minúsculas, sem pontuação, sem "The" no começo, "&" igual a "and", sem participações ("feat.", "ft.") e sem marcas de edição como "Remastered 2011", "Mono", "Radio Edit" ou "Deluxe". Versões "Live", "Acoustic" ou remixes continuam separados, porque costumam ser outra gravação. A lista mostra a grafia mais usada.
+6. **Playlist:** cria uma playlist privada "Forgotten Tracks: (início) a (fim)" e, para cada música, busca o primeiro vídeo de música no YouTube (`search.list`) e adiciona (`playlistItems.insert`). Músicas não encontradas são listadas na tela.
+
+### Cota da YouTube Data API
+A cota padrão é de 10.000 unidades por dia. Cada busca custa 100, criar a playlist 50 e cada música adicionada 50: uma playlist de 10 músicas gasta cerca de **1.550 unidades**, então dá para criar umas 6 por dia.
+
+## Testes
+A seleção e a leitura paginada têm testes com dados de exemplo (Node 18 ou mais novo):
+```bash
+node --test tests/*.test.cjs
+```
 
 A página tem uma Content-Security-Policy que só permite scripts do próprio site e do login do Google, e só conversa com o ListenBrainz, o MusicBrainz e as APIs do Google.
 
@@ -45,9 +56,9 @@ A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist 
 3. Em um ou dois minutos o app fica em https://phms.github.io/forgotten-tracks/. Cada commit na `main` publica de novo.
 
 ## Uso
-1. **Entrar com MusicBrainz** (ou digite o usuário do ListenBrainz). O app mostra a última música.
-2. **Entrar com Google** e autorize o acesso ao YouTube.
-3. **Criar playlist com a música**. Aparece o link para abrir no YouTube Music.
+1. **Entrar com MusicBrainz** (ou digite o usuário do ListenBrainz).
+2. Ajuste o período no slider e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
+3. Confira as 10 músicas, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
 
 **Apagar dados deste navegador** limpa o usuário e a configuração local e revoga o token do Google.
 
@@ -60,6 +71,6 @@ python3 -m http.server 8000
 Abra http://localhost:8000. Abrir o `index.html` direto do disco (`file://`) não funciona com os logins.
 
 ## Próximos passos
-- Definir a busca no ListenBrainz (ex.: músicas mais ouvidas da semana, período, recomendações).
-- Adicionar várias músicas numa só playlist.
+- Guardar o histórico lido no navegador (IndexedDB) para não ler tudo de novo a cada visita.
+- Deixar escolher quantas músicas entram na playlist.
 - Reaproveitar uma playlist existente em vez de criar uma nova a cada vez.

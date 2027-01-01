@@ -12,7 +12,7 @@
 <body>
   <main>
     <h1>Forgotten Tracks</h1>
-    <p class="sub">Playlists no YouTube Music com músicas que você não escuta faz tempo. Prova de conceito: usa a última música do ListenBrainz. Tudo roda no seu navegador, nada é salvo em servidor.</p>
+    <p class="sub">As músicas que você mais ouviu num período e não ouviu mais desde então, numa playlist do YouTube Music. Tudo roda no seu navegador, nada é salvo em servidor.</p>
 
     <section>
       <h2>1. ListenBrainz</h2>
@@ -25,14 +25,30 @@
         <button id="useUsername">Usar este usuário</button>
       </div>
       <button id="lbLogout" class="secondary" hidden>Sair</button>
-      <button id="fetchTrack" hidden>Atualizar última música</button>
-      <div id="track" class="card" hidden></div>
     </section>
 
-    <section>
-      <h2>2. Google (YouTube Music)</h2>
-      <button id="googleLogin" disabled>Entrar com Google</button>
-      <button id="createPlaylist" disabled>Criar playlist com a música</button>
+    <section id="periodBox" hidden>
+      <h2>2. Período</h2>
+      <p class="hint">Escolha o período a analisar. Entram as músicas mais ouvidas nele que você não ouviu nenhuma vez do fim do período até hoje.</p>
+      <div class="range">
+        <input id="startRange" type="range" aria-label="Início do período">
+        <input id="endRange" type="range" aria-label="Fim do período">
+      </div>
+      <div class="range-labels">
+        <span>De <strong id="startLabel"></strong></span>
+        <span>até <strong id="endLabel"></strong></span>
+      </div>
+      <button id="analyze">Encontrar músicas esquecidas</button>
+      <button id="cancel" class="secondary" hidden>Cancelar</button>
+      <p id="progress" class="hint" aria-live="polite"></p>
+      <ol id="tracks" class="tracks" hidden></ol>
+    </section>
+
+    <section id="playlistBox" hidden>
+      <h2>3. Playlist no YouTube Music</h2>
+      <button id="googleLogin">Entrar com Google</button>
+      <button id="createPlaylist" disabled>Criar playlist com estas músicas</button>
+      <p id="ytProgress" class="hint" aria-live="polite"></p>
       <div id="result" class="card" hidden></div>
     </section>
 
@@ -49,6 +65,8 @@
     <pre id="log" aria-live="polite"></pre>
   </main>
   <script src="config.js"></script>
+  <script src="selection.js"></script>
+  <script src="listenbrainz.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

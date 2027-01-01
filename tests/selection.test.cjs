@@ -1,0 +1,94 @@
+// Rodar com: node --test tests/selection.test.cjs
+const test = require('node:test');
+const assert = require('node:assert');
+const { selectForgotten, textKey, fromListenBrainz } = require('../selection.js');
+
+const day = 86400;
+const START = 1000 * day;   // início do período
+const END = 1100 * day;     // fim do período
+const L = (d, artist, title, extra = {}) => ({ ts: d * day, artist, title, ...extra });
+
+test('conta só dentro do período e tira o que foi ouvido depois do fim', () => {
+  const listens = [
+    // A: 3 vezes no período, nunca depois -> entra
+    L(1010, 'Radiohead', 'Reckoner'), L(1020, 'Radiohead', 'Reckoner'), L(1030, 'Radiohead', 'Reckoner'),
+    // B: 5 vezes no período, mas de novo depois do fim -> fica fora
+    ...[1011, 1012, 1013, 1014, 1015].map((d) => L(d, 'Björk', 'Jóga')), L(1200, 'Björk', 'Jóga'),
+    // C: 1 vez no período -> entra atrás de A
+    L(1050, 'Nina Simone', 'Sinnerman'),
+    // D: só antes do período -> fica fora
+    L(900, 'Portishead', 'Roads'), L(901, 'Portishead', 'Roads'),
+    // E: tocada exatamente no último segundo do período -> conta; uma escuta 1s depois do fim tiraria
+    { ts: END, artist: 'Air', title: 'La Femme d\'Argent' },
+  ];
+  const out = selectForgotten(listens, START, END);
+  // Reckoner (3), depois as de 1 escuta pela mais recente: La Femme (fim do período), Sinnerman
+  assert.deepStrictEqual(out.map((t) => t.title), ['Reckoner', "La Femme d'Argent", 'Sinnerman']);
+  assert.strictEqual(out[0].plays, 3);
+  assert.ok(!out.some((t) => t.title === 'Jóga'));
+  assert.ok(!out.some((t) => t.title === 'Roads'));
+});
+
+test('escuta um segundo depois do fim tira a música', () => {
+  const listens = [{ ts: END - day, artist: 'Air', title: 'Playground Love' }, { ts: END + 1, artist: 'Air', title: 'Playground Love' }];
+  assert.strictEqual(selectForgotten(listens, START, END).length, 0);
+});
+
+test('grafias diferentes da mesma música viram uma só', () => {
+  assert.strictEqual(textKey('The Beatles', 'Let It Be - Remastered 2009'), textKey('Beatles', 'Let It Be'));
+  assert.strictEqual(textKey('Beyoncé', 'Halo'), textKey('BEYONCE', 'halo'));
+  assert.strictEqual(textKey('Daft Punk', 'Get Lucky (feat. Pharrell Williams)'), textKey('Daft Punk', 'Get Lucky'));
+  assert.strictEqual(textKey('Simon & Garfunkel', 'The Boxer [Mono]'), textKey('Simon and Garfunkel', 'The Boxer'));
+  // versão ao vivo é outra música
+  assert.notStrictEqual(textKey('Nirvana', 'Lithium (Live)'), textKey('Nirvana', 'Lithium'));
+
+  const listens = [
+    L(1010, 'The Beatles', 'Let It Be - Remastered 2009'),
+    L(1011, 'Beatles', 'Let It Be'),
+    L(1012, 'The Beatles', 'Let It Be'),
+    L(1013, 'Queen', 'Bohemian Rhapsody'),
+    L(1014, 'Queen', 'Bohemian Rhapsody'),
+  ];
+  const out = selectForgotten(listens, START, END);
+  assert.strictEqual(out[0].plays, 3);
+  assert.strictEqual(out[0].title, 'Let It Be');
+  assert.strictEqual(out[0].spellings, 3);
+});
+
+test('grafia diferente ouvida depois do fim também tira a música', () => {
+  const listens = [
+    L(1010, 'The Beatles', 'Let It Be'), L(1011, 'The Beatles', 'Let It Be'),
+    L(1150, 'Beatles', 'Let It Be (Remastered)'),
+  ];
+  assert.strictEqual(selectForgotten(listens, START, END).length, 0);
+});
+
+test('mesmo recording_mbid com textos bem diferentes vira uma só', () => {
+  const listens = [
+    L(1010, 'Os Mutantes', 'Panis et Circenses', { recordingMbid: 'm1' }),
+    L(1011, 'Mutantes', 'Panis Et Circensis', { recordingMbid: 'm1' }),
+    L(1012, 'Os Mutantes', 'Panis et Circenses'), // sem mbid, junta pelo texto
+  ];
+  const out = selectForgotten(listens, START, END);
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].plays, 3);
+});
+
+test('limita a 10 e desempata pela escuta mais recente no período', () => {
+  const listens = [];
+  for (let i = 0; i < 15; i++) listens.push(L(1001 + i, 'Artista', `Música ${i}`));
+  const out = selectForgotten(listens, START, END);
+  assert.strictEqual(out.length, 10);
+  assert.strictEqual(out[0].title, 'Música 14');
+});
+
+test('converte o formato da API do ListenBrainz', () => {
+  const t = fromListenBrainz({
+    listened_at: 123,
+    track_metadata: {
+      artist_name: 'A', track_name: 'T', release_name: 'R',
+      mbid_mapping: { recording_mbid: 'rec', caa_release_mbid: 'rel' },
+    },
+  });
+  assert.deepStrictEqual(t, { ts: 123, artist: 'A', title: 'T', album: 'R', recordingMbid: 'rec', releaseMbid: 'rel' });
+});
