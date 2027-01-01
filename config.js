@@ -5,7 +5,7 @@ window.APP_CONFIG = {
   lastfmApiKey: '',
 
   // URL do Cloudflare Worker (pasta worker/) que assina o login do Last.fm com o shared secret.
-  lastfmSignerUrl: '',
+  lastfmSignerUrl: 'https://lastfm-ytmusic-auth.fabio-phms.workers.dev',
 
   // Client ID OAuth do Google (público por natureza, protegido pelas origens autorizadas).
   googleClientId: '',
