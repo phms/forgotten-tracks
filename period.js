@@ -11,9 +11,15 @@
     const count = (n.getFullYear() - y0) * 12 + (n.getMonth() - m0) + 1;
     const ym = (i) => ({ year: y0 + Math.floor((m0 + i) / 12), month: (m0 + i) % 12 });
     const last = count - 1;
+    const indexOf = (year, month) => (year - y0) * 12 + (month - m0);
     return {
       count,
       last,
+      firstYear: y0,
+      lastYear: n.getFullYear(),
+      ym,
+      // índice do mês/ano; fora do histórico vai para o mês válido mais próximo
+      indexOf(year, month) { return Math.min(last, Math.max(0, indexOf(year, month))); },
       startTs(i) { const { year, month } = ym(i); return monthStart(year, month); },
       endTs(i) {
         if (i >= last) return nowTs;

@@ -192,6 +192,43 @@ function setupSliders() {
     slider.setMax(p.last);
     slider.setValues(d.start, d.end);
   }
+  fillDateFields(p);
+  updateSliderLabels();
+}
+
+// Campos de mês e ano (listas, porque o campo nativo de mês não tem seletor em todo navegador).
+const MONTHS = Array.from({ length: 12 }, (_, m) => new Date(2000, m, 1).toLocaleDateString('pt-BR', { month: 'long' }));
+
+function fillDateFields(p) {
+  for (const side of ['start', 'end']) {
+    const month = $(side + 'Month');
+    const year = $(side + 'Year');
+    month.replaceChildren(...MONTHS.map((name, m) => new Option(name, String(m))));
+    const years = [];
+    for (let y = p.firstYear; y <= p.lastYear; y++) years.push(new Option(String(y), String(y)));
+    year.replaceChildren(...years);
+  }
+}
+
+// Barra -> campos
+function syncDateFields() {
+  const p = months();
+  const [a, b] = slider.values;
+  for (const [side, i] of [['start', a], ['end', b]]) {
+    const { year, month } = p.ym(i);
+    $(side + 'Month').value = String(month);
+    $(side + 'Year').value = String(year);
+  }
+}
+
+// Campos -> barra. Mês fora do histórico vai para o válido mais próximo; se o início passar do fim,
+// o outro lado acompanha.
+function onDateField(side) {
+  const p = months();
+  const i = p.indexOf(Number($(side + 'Year').value), Number($(side + 'Month').value));
+  let [a, b] = slider.values;
+  if (side === 'start') { a = i; if (a > b) b = a; } else { b = i; if (b < a) a = b; }
+  slider.setValues(a, b);
   updateSliderLabels();
 }
 
@@ -201,6 +238,7 @@ function updateSliderLabels() {
   const [a, b] = slider.values;
   $('startLabel').textContent = p.label(a);
   $('endLabel').textContent = b === p.last ? `${p.label(b)} (hoje)` : p.label(b);
+  syncDateFields();
 }
 
 function periodTs() {
@@ -444,6 +482,7 @@ function updateUi() {
   $('periodBox').hidden = !user;
   $('analyze').disabled = busy || !state.oldestTs;
   slider?.setDisabled(busy || !state.oldestTs);
+  for (const id of ['startMonth', 'startYear', 'endMonth', 'endYear']) $(id).disabled = busy || !state.oldestTs;
   $('playlistBox').hidden = !state.tracks.length;
   $('googleLogin').textContent = state.accessToken ? 'Conectado ao Google' : 'Entrar com Google';
   $('createPlaylist').disabled = !(state.accessToken && state.tracks.length);
@@ -488,6 +527,10 @@ async function init() {
   $('lbUser').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('useUsername').click(); });
   $('lbLogout').addEventListener('click', logout);
   $('analyze').addEventListener('click', guard(analyze));
+  for (const side of ['start', 'end']) {
+    $(side + 'Month').addEventListener('change', () => onDateField(side));
+    $(side + 'Year').addEventListener('change', () => onDateField(side));
+  }
   $('cancel').addEventListener('click', () => state.abort?.abort());
   $('forgetHistory').addEventListener('click', guard(forgetHistory));
   $('googleLogin').addEventListener('click', guard(async () => {

@@ -42,3 +42,14 @@ test('padrão: do começo até 12 meses atrás', () => {
   const short = createMonths(local(2026, 9, 1), local(2027, 1, 1));
   assert.deepStrictEqual(short.defaults(), { start: 0, end: 2 });
 });
+
+test('mês e ano para índice, limitado ao histórico', () => {
+  const p = createMonths(local(2019, 3, 17), local(2027, 1, 1, 11));
+  assert.deepStrictEqual(p.ym(0), { year: 2019, month: 2 });
+  assert.strictEqual(p.indexOf(2019, 2), 0);
+  assert.strictEqual(p.indexOf(2019, 0), 0);          // jan/2019 antes da 1ª escuta -> mar/2019
+  assert.strictEqual(p.indexOf(2020, 0), 10);
+  assert.strictEqual(p.indexOf(2027, 5), p.last);     // jun/2027 ainda não chegou -> mês atual
+  assert.strictEqual(p.firstYear, 2019);
+  assert.strictEqual(p.lastYear, 2027);
+});

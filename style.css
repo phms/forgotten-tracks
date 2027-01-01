@@ -35,3 +35,7 @@ summary { cursor: pointer; font-weight: 600; }
 .spellings-icon { display: inline-flex; width: 1.3rem; height: 1.3rem; align-items: center; justify-content: center; border: 1px solid currentColor; border-radius: 50%; font-size: .8rem; }
 .spellings[open] summary { opacity: 1; }
 .spellings ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; }
+.date-fields { display: flex; flex-wrap: wrap; gap: .8rem; margin: 0 0 .8rem; }
+.date-fields fieldset { flex: 1 1 11rem; display: flex; gap: .4rem; margin: 0; padding: .3rem .6rem .6rem; border: 1px solid #8884; border-radius: 8px; }
+.date-fields legend { font-size: .85rem; padding: 0 .3rem; }
+.date-fields select { flex: 1; min-height: 44px; font: inherit; padding: 0 .4rem; }

@@ -11,7 +11,7 @@ Não há servidor nem banco de dados. O nome da conta do ListenBrainz fica no `l
 ## Como funciona
 
 1. **Conta:** as escutas no ListenBrainz são públicas, então basta o nome da conta. O botão **Entrar com MusicBrainz** (OAuth2 com PKCE, escopo `profile`) só serve para descobrir esse nome sem digitar; sem ele, o app pede o usuário.
-2. **Período (`period.js`, `rangeslider.js`):** uma barra com duas alças, início e fim, anda de mês em mês, do mês da primeira escuta até o mês atual. Tocar na trilha move a alça mais próxima; as alças não se cruzam e podem ficar no mesmo mês; no teclado, setas andam um mês e PageUp/PageDown um ano. O início é o primeiro dia do mês escolhido (00:00) e o fim é o último dia do mês (23:59:59), ou agora se for o mês atual, sempre no fuso do navegador. A barra é feita com Pointer Events (sem dois `<input type=range>` sobrepostos, que não respondiam bem ao toque no Firefox para Android), com área de toque de 44 px em cada alça. A primeira escuta vem do campo `oldest_listen_ts` de `GET /1/user/{usuário}/listens`; se ele não vier, o app pede `min_ts=0&count=1`.
+2. **Período (`period.js`, `rangeslider.js`):** uma barra com duas alças, início e fim, anda de mês em mês, do mês da primeira escuta até o mês atual. Tocar na trilha move a alça mais próxima; as alças não se cruzam e podem ficar no mesmo mês; no teclado, setas andam um mês e PageUp/PageDown um ano. Abaixo da barra, listas de mês e ano para o início e o fim fazem o mesmo e acompanham a barra nos dois sentidos; um mês fora do histórico vai para o mais próximo, e se o início passar do fim o outro lado acompanha. O início é o primeiro dia do mês escolhido (00:00) e o fim é o último dia do mês (23:59:59), ou agora se for o mês atual, sempre no fuso do navegador. A barra é feita com Pointer Events (sem dois `<input type=range>` sobrepostos, que não respondiam bem ao toque no Firefox para Android), com área de toque de 44 px em cada alça. A primeira escuta vem do campo `oldest_listen_ts` de `GET /1/user/{usuário}/listens`; se ele não vier, o app pede `min_ts=0&count=1`.
 3. **Leitura do histórico (`listenbrainz.js`):** lê `GET /1/user/{usuário}/listens?max_ts=…&count=1000` do presente até o início do período, 1000 escutas por chamada, no máximo uma chamada por segundo (pedido da API), esperando quando recebe 429 ou quando `X-RateLimit-Remaining` acaba. A tela mostra quantas escutas já leu e até que data. Um histórico de 100 mil escutas leva perto de 2 minutos na primeira vez.
 4. **Histórico guardado (`history.js`):** o que foi lido fica no IndexedDB do navegador, por conta do ListenBrainz, como um trecho contínuo de escutas lido por completo. Nas visitas seguintes o app só chama a API para:
    - as escutas novas desde a última visita;
@@ -61,7 +61,7 @@ A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist 
 
 ## Uso
 1. **Entrar com MusicBrainz** (ou digite o usuário do ListenBrainz).
-2. Arraste as alças da barra até o mês de início e o de fim e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
+2. Arraste as alças da barra, ou escolha o mês e o ano nas listas, e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
 3. Confira as 10 músicas, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
 
 **Apagar dados deste navegador** limpa o usuário, a configuração local e todo o histórico guardado, e revoga o token do Google.
