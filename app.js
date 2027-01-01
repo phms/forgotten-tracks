@@ -502,7 +502,8 @@ function updateEstimate() {
   const lines = [];
   if (pending) lines.push(`A playlist "${pending.title}" parou no meio: faltam ${tracks.length} músicas.`);
   lines.push(`Custo estimado no YouTube: ${e.units.toLocaleString('pt-BR')} de ${e.dailyUnits.toLocaleString('pt-BR')} unidades por dia e ` +
-    `${e.searches} de ${e.dailySearches} buscas por dia (${tracks.length - e.searches} vídeos já conhecidos não precisam de busca). ` +
+    `${e.searches} de ${e.dailySearches} buscas por dia` +
+    (tracks.length - e.searches ? ` (${tracks.length - e.searches} ${tracks.length - e.searches === 1 ? 'vídeo já conhecido não precisa' : 'vídeos já conhecidos não precisam'} de busca). ` : '. ') +
     'A cota é do projeto no Google e zera à meia-noite no horário do Pacífico.');
   if (e.units > e.dailyUnits || e.searches > e.dailySearches) lines.push('Passa da cota de um dia: o que entrar fica na playlist e você continua no dia seguinte.');
   $('ytEstimate').textContent = lines.join(' ');
