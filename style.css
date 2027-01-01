@@ -50,3 +50,6 @@ summary { cursor: pointer; font-weight: 600; }
   line-height: 1.4;
 }
 .notice button { margin-top: 0.4rem; }
+
+h1.brand { display: flex; align-items: center; gap: .6rem; }
+h1.brand img { width: 48px; height: 48px; flex: none; }
