@@ -28,13 +28,13 @@ function loadConfig() {
   const local = loadLocalConfig();
   return {
     lastfmKey: BUILT_IN.lastfmApiKey || local.lastfmKey || '',
-    lastfmSecret: BUILT_IN.lastfmSecret || local.lastfmSecret || '',
+    lastfmSecret: local.lastfmSecret || '', // só no modo de teste local, nunca no config.js
     lastfmSignerUrl: BUILT_IN.lastfmSignerUrl || '',
     googleClientId: BUILT_IN.googleClientId || local.googleClientId || '',
   };
 }
 function builtInComplete() {
-  return !!(BUILT_IN.lastfmApiKey && BUILT_IN.googleClientId && (BUILT_IN.lastfmSignerUrl || BUILT_IN.lastfmSecret));
+  return !!(BUILT_IN.lastfmApiKey && BUILT_IN.googleClientId && BUILT_IN.lastfmSignerUrl);
 }
 function saveConfig() {
   const cfg = {
@@ -111,7 +111,7 @@ async function finishLastfmLogin(token) {
   const cfg = loadConfig();
   let data;
   if (cfg.lastfmSignerUrl) {
-    // Caminho A: a função assina e devolve a sessão; o segredo não passa pelo navegador.
+    // A função (Worker) assina e devolve a sessão; o segredo não passa pelo navegador.
     const res = await fetch(cfg.lastfmSignerUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -120,7 +120,7 @@ async function finishLastfmLogin(token) {
     data = await res.json().catch(() => ({}));
     if (!res.ok || data.error) throw new Error(`Last.fm: ${data.message || res.statusText}`);
   } else if (cfg.lastfmKey && cfg.lastfmSecret) {
-    // Caminho B: assina aqui no navegador com o shared secret.
+    // Modo de teste local: assina aqui com o segredo colado no painel deste navegador.
     const params = { method: 'auth.getSession', api_key: cfg.lastfmKey, token };
     data = await lastfmCall({ ...params, api_sig: lastfmSign(params, cfg.lastfmSecret) });
   } else {

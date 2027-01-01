@@ -14,12 +14,9 @@ Não há servidor nem banco de dados. A sessão do Last.fm fica só no `localSto
 
 ### O shared secret do Last.fm
 
-O login web do Last.fm exige assinar `auth.getSession` com o *shared secret* da conta de API. A chave (API key) e o Client ID do Google são públicos; o segredo não. Para que quem abre o app só clique em **Entrar**, sem colar nada, o `config.js` do site precisa de uma destas duas opções:
+O login web do Last.fm exige assinar `auth.getSession` com o *shared secret* da conta de API. A API key e o Client ID do Google são públicos e ficam no `config.js`. O segredo fica só num Cloudflare Worker mínimo (pasta `worker/`): o app manda a ele o token que o Last.fm devolveu, ele assina com o segredo, pergunta ao Last.fm e devolve a sessão. O Worker não guarda nada e só aceita chamadas da origem do app. O segredo nunca aparece no site nem no repositório.
 
-- **A) Função de assinatura (recomendado):** a pasta `worker/` tem um Cloudflare Worker mínimo que recebe o token do Last.fm, assina com o segredo guardado nele e devolve a sessão. Ele não guarda nada e só aceita chamadas da origem do app. O segredo nunca aparece no site nem no repositório.
-- **B) Segredo no `config.js`:** funciona sem nada além do GitHub Pages, mas o segredo fica visível para qualquer pessoa no repositório público e no site. Quem o tiver pode se passar pelo seu app de API do Last.fm (não dá acesso à sua senha nem à sua conta). Se vazar, gere outro em last.fm/api/accounts.
-
-Sem nenhuma das duas, o painel **Configuração** aparece e cada pessoa cola a própria API key e o próprio segredo, que ficam só no `localStorage` dela.
+Com o `config.js` preenchido, quem abre o app só clica em **Entrar no Last.fm**, sem colar nada. Sem ele, aparece o painel **Configuração**, útil só para teste local: a API key e o segredo colados ali ficam no `localStorage` daquele navegador.
 
 A página tem uma Content-Security-Policy que só permite scripts do próprio site e do login do Google, e só conversa com o Last.fm, `*.workers.dev` e as APIs do Google.
 
@@ -28,7 +25,7 @@ A página tem uma Content-Security-Policy que só permite scripts do próprio si
 ### 1. API key e shared secret do Last.fm
 1. Entre em https://www.last.fm/api/account/create
 2. Preencha nome e descrição. Em **Callback URL**, coloque `https://phms.github.io/lastfm-ytmusic/`.
-3. Copie a **API key** para `lastfmApiKey` no `config.js`. Guarde o **Shared secret** para o passo 3.
+3. Copie a **API key** para `lastfmApiKey` no `config.js`. Guarde o **Shared secret** para o passo 3 (ele vai só para o Worker).
 
 ### 2. Client ID OAuth do Google
 1. No [Google Cloud Console](https://console.cloud.google.com/), crie um projeto (ou use um existente).
@@ -40,8 +37,8 @@ A página tem uma Content-Security-Policy que só permite scripts do próprio si
 
 A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist criada aqui gasta cerca de 200 (busca 100 + playlist 50 + item 50).
 
-### 3. Assinatura do login do Last.fm
-**Opção A, Worker (recomendado):**
+### 3. Worker que assina o login do Last.fm
+Precisa de uma conta na Cloudflare (o plano gratuito basta) e do Node instalado.
 ```bash
 cd worker
 npx wrangler login
@@ -49,9 +46,9 @@ npx wrangler secret put LASTFM_API_KEY
 npx wrangler secret put LASTFM_SHARED_SECRET
 npx wrangler deploy
 ```
-Copie a URL que o deploy mostra (`https://lastfm-ytmusic-auth.<sua-conta>.workers.dev`) para `lastfmSignerUrl` no `config.js`. O plano gratuito da Cloudflare basta.
+Os dois `secret put` pedem o valor no terminal; ele fica guardado na Cloudflare, não no código. Copie a URL que o deploy mostra (`https://lastfm-ytmusic-auth.<sua-conta>.workers.dev`) para `lastfmSignerUrl` no `config.js`.
 
-**Opção B:** cole o shared secret em `lastfmSecret` no `config.js` (ele fica público).
+O `wrangler.toml` já libera só a origem `https://phms.github.io`. Para testar em `http://localhost:8000`, troque `ALLOWED_ORIGIN` ou use o painel de Configuração.
 
 ### 4. GitHub Pages
 1. **Settings → General → Danger Zone → Change visibility → Public** (no plano gratuito, o Pages exige repositório público).
