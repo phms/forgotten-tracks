@@ -9,5 +9,5 @@ window.APP_CONFIG = {
   musicbrainzClientSecret: '',
 
   // Client ID OAuth do Google (público por natureza, protegido pelas origens autorizadas).
-  googleClientId: '',
+  googleClientId: '187993567113-h0iqsctdflsho7gnv9hj6r1jhsf0sbj1.apps.googleusercontent.com',
 };
