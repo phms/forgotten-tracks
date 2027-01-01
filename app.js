@@ -15,13 +15,15 @@ function log(msg) {
 }
 
 // ---------- Configuração ----------
+const SESSION_KEY = 'lastfm-ytmusic-lastfm-session';
+
 function loadConfig() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { return {}; }
 }
 function saveConfig() {
   const cfg = {
-    lastfmUser: $('lastfmUser').value.trim(),
     lastfmKey: $('lastfmKey').value.trim(),
+    lastfmSecret: $('lastfmSecret').value.trim(),
     googleClientId: $('googleClientId').value.trim(),
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
@@ -29,33 +31,90 @@ function saveConfig() {
   log('Configuração salva neste navegador.');
   return cfg;
 }
+function loadSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { return null; }
+}
 function clearConfig() {
   localStorage.removeItem(STORAGE_KEY);
-  ['lastfmUser', 'lastfmKey', 'googleClientId'].forEach((id) => { $(id).value = ''; });
+  localStorage.removeItem(SESSION_KEY);
+  ['lastfmKey', 'lastfmSecret', 'googleClientId'].forEach((id) => { $(id).value = ''; });
   if (state.accessToken && window.google?.accounts?.oauth2) {
     google.accounts.oauth2.revoke(state.accessToken, () => {});
   }
   state.accessToken = null;
   state.tokenClient = null;
-  updateButtons();
+  state.track = null;
+  $('track').hidden = true;
+  $('result').hidden = true;
+  updateUi();
   log('Dados apagados deste navegador e acesso ao Google revogado.');
 }
 
 // ---------- Last.fm ----------
-async function fetchLastTrack() {
-  const cfg = loadConfig();
-  if (!cfg.lastfmUser || !cfg.lastfmKey) throw new Error('Preencha usuário e API key do Last.fm e clique em Salvar.');
+// Login web do Last.fm: https://www.last.fm/api/webauth
+// 1) manda o usuário para last.fm/api/auth com a API key e a URL de volta;
+// 2) o Last.fm volta para esta página com ?token=...;
+// 3) troca o token por uma sessão com auth.getSession, assinado com o shared secret.
+function callbackUrl() {
+  return location.origin + location.pathname;
+}
+
+function lastfmSign(params, secret) {
+  const base = Object.keys(params)
+    .filter((k) => k !== 'format' && k !== 'callback')
+    .sort()
+    .map((k) => k + params[k])
+    .join('');
+  return md5(base + secret);
+}
+
+async function lastfmCall(params) {
   const url = new URL(LASTFM_API);
-  url.search = new URLSearchParams({
-    method: 'user.getrecenttracks',
-    user: cfg.lastfmUser,
-    api_key: cfg.lastfmKey,
-    format: 'json',
-    limit: '1',
-  });
+  url.search = new URLSearchParams({ ...params, format: 'json' });
   const res = await fetch(url);
   const data = await res.json();
   if (data.error) throw new Error(`Last.fm: ${data.message}`);
+  return data;
+}
+
+function startLastfmLogin() {
+  const cfg = loadConfig();
+  if (!cfg.lastfmKey || !cfg.lastfmSecret) {
+    $('configBox').open = true;
+    throw new Error('Preencha a API key e o shared secret do Last.fm em Configuração e clique em Salvar.');
+  }
+  const url = new URL('https://www.last.fm/api/auth/');
+  url.search = new URLSearchParams({ api_key: cfg.lastfmKey, cb: callbackUrl() });
+  location.assign(url);
+}
+
+async function finishLastfmLogin(token) {
+  // Tira o token da barra de endereço (ele só vale uma vez).
+  history.replaceState(null, '', callbackUrl());
+  const cfg = loadConfig();
+  if (!cfg.lastfmKey || !cfg.lastfmSecret) throw new Error('Configuração do Last.fm não encontrada neste navegador.');
+  const params = { method: 'auth.getSession', api_key: cfg.lastfmKey, token };
+  const data = await lastfmCall({ ...params, api_sig: lastfmSign(params, cfg.lastfmSecret) });
+  const session = { name: data.session.name, key: data.session.key };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  log(`Entrou no Last.fm como ${session.name}.`);
+}
+
+function lastfmLogout() {
+  localStorage.removeItem(SESSION_KEY);
+  state.track = null;
+  $('track').hidden = true;
+  updateUi();
+  log('Saiu do Last.fm neste navegador.');
+}
+
+async function fetchLastTrack() {
+  const cfg = loadConfig();
+  const session = loadSession();
+  if (!session) throw new Error('Entre no Last.fm primeiro.');
+  // Chamada assinada com a sessão: funciona mesmo se o perfil esconde o histórico recente.
+  const params = { method: 'user.getRecentTracks', user: session.name, limit: '1', api_key: cfg.lastfmKey, sk: session.key };
+  const data = await lastfmCall({ ...params, api_sig: lastfmSign(params, cfg.lastfmSecret) });
   const t = data.recenttracks?.track?.[0];
   if (!t) throw new Error('Nenhuma música no histórico do Last.fm.');
   return {
@@ -65,6 +124,12 @@ async function fetchLastTrack() {
     image: (t.image || []).map((i) => i['#text']).filter(Boolean).pop() || '',
     nowPlaying: t['@attr']?.nowplaying === 'true',
   };
+}
+
+async function loadTrack() {
+  state.track = await fetchLastTrack();
+  renderTrack(state.track);
+  log(`Última música: ${state.track.artist} - ${state.track.title}`);
 }
 
 function renderTrack(track) {
@@ -101,7 +166,7 @@ function getTokenClient() {
         if (resp.error) { log(`Google: ${resp.error_description || resp.error}`); return; }
         state.accessToken = resp.access_token;
         log('Conectado ao Google (o acesso vale por cerca de 1 hora, só nesta aba).');
-        updateButtons();
+        updateUi();
       },
       error_callback: (err) => log(`Google: ${err.message || err.type}`),
     });
@@ -122,7 +187,7 @@ async function yt(path, { method = 'GET', params = {}, body } = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401) { state.accessToken = null; updateButtons(); }
+    if (res.status === 401) { state.accessToken = null; updateUi(); }
     throw new Error(`YouTube (${res.status}): ${data.error?.message || res.statusText}`);
   }
   return data;
@@ -172,7 +237,13 @@ function renderResult(playlist) {
 }
 
 // ---------- UI ----------
-function updateButtons() {
+function updateUi() {
+  const session = loadSession();
+  $('lastfmStatus').textContent = session ? `Conectado como ${session.name}.` : 'Você ainda não entrou.';
+  $('lastfmLogin').hidden = !!session;
+  $('lastfmLogout').hidden = !session;
+  $('fetchTrack').hidden = !session;
+  $('googleLogin').disabled = !session;
   $('googleLogin').textContent = state.accessToken ? 'Conectado ao Google' : 'Entrar com Google';
   $('createPlaylist').disabled = !(state.accessToken && state.track);
 }
@@ -181,29 +252,26 @@ function guard(fn) {
   return async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
-    try { await fn(); } catch (e) { log(e.message); } finally { btn.disabled = false; updateButtons(); }
+    try { await fn(); } catch (e) { log(e.message); } finally { btn.disabled = false; updateUi(); }
   };
 }
 
-function init() {
+async function init() {
   const cfg = loadConfig();
-  $('lastfmUser').value = cfg.lastfmUser || '';
   $('lastfmKey').value = cfg.lastfmKey || '';
+  $('lastfmSecret').value = cfg.lastfmSecret || '';
   $('googleClientId').value = cfg.googleClientId || '';
+  if (!cfg.lastfmKey || !cfg.lastfmSecret || !cfg.googleClientId) $('configBox').open = true;
 
   $('saveConfig').addEventListener('click', () => saveConfig());
   $('clearConfig').addEventListener('click', () => clearConfig());
-
-  $('fetchTrack').addEventListener('click', guard(async () => {
-    state.track = await fetchLastTrack();
-    renderTrack(state.track);
-    log(`Última música: ${state.track.artist} - ${state.track.title}`);
-  }));
-
+  $('lastfmLogin').addEventListener('click', guard(async () => startLastfmLogin()));
+  $('lastfmLogout').addEventListener('click', () => lastfmLogout());
+  $('fetchTrack').addEventListener('click', guard(loadTrack));
   $('googleLogin').addEventListener('click', guard(async () => {
+    if (!loadSession()) throw new Error('Entre no Last.fm primeiro.');
     getTokenClient().requestAccessToken();
   }));
-
   $('createPlaylist').addEventListener('click', guard(async () => {
     if (!state.track) throw new Error('Busque a música no Last.fm primeiro.');
     log('Criando a playlist...');
@@ -212,7 +280,15 @@ function init() {
     log('Playlist criada (privada).');
   }));
 
-  updateButtons();
+  updateUi();
+  try {
+    const token = new URLSearchParams(location.search).get('token');
+    if (token) await finishLastfmLogin(token);
+    if (loadSession()) await loadTrack();
+  } catch (e) {
+    log(e.message);
+  }
+  updateUi();
 }
 
 init();

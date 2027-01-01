@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://ws.audioscrobbler.com https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/; img-src 'self' https: data:; base-uri 'none'; form-action 'none'">
   <title>Last.fm → YouTube Music</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -12,37 +14,41 @@
     <h1>Last.fm → YouTube Music</h1>
     <p class="sub">Prova de conceito. Tudo roda no seu navegador: nada é salvo em servidor.</p>
 
-    <section>
-      <h2>1. Configuração</h2>
-      <p class="hint">Fica guardado só neste navegador (localStorage).</p>
-      <label>Usuário do Last.fm
-        <input id="lastfmUser" autocomplete="off" placeholder="seu_usuario">
-      </label>
+    <details id="configBox">
+      <summary>Configuração</summary>
+      <p class="hint">Fica guardado só neste navegador (localStorage), nunca no repositório.</p>
       <label>API key do Last.fm
-        <input id="lastfmKey" autocomplete="off" placeholder="32 caracteres">
+        <input id="lastfmKey" autocomplete="off" spellcheck="false" placeholder="32 caracteres">
+      </label>
+      <label>Shared secret do Last.fm
+        <input id="lastfmSecret" type="password" autocomplete="off" spellcheck="false" placeholder="32 caracteres">
       </label>
       <label>Client ID OAuth do Google
-        <input id="googleClientId" autocomplete="off" placeholder="xxxx.apps.googleusercontent.com">
+        <input id="googleClientId" autocomplete="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com">
       </label>
       <button id="saveConfig">Salvar</button>
       <button id="clearConfig" class="secondary">Apagar dados deste navegador</button>
-    </section>
+    </details>
 
     <section>
-      <h2>2. Última música no Last.fm</h2>
-      <button id="fetchTrack">Buscar última música</button>
+      <h2>1. Last.fm</h2>
+      <p id="lastfmStatus" class="hint">Você ainda não entrou.</p>
+      <button id="lastfmLogin">Entrar no Last.fm</button>
+      <button id="lastfmLogout" class="secondary" hidden>Sair do Last.fm</button>
+      <button id="fetchTrack" hidden>Atualizar última música</button>
       <div id="track" class="card" hidden></div>
     </section>
 
     <section>
-      <h2>3. YouTube Music</h2>
-      <button id="googleLogin">Entrar com Google</button>
+      <h2>2. Google (YouTube Music)</h2>
+      <button id="googleLogin" disabled>Entrar com Google</button>
       <button id="createPlaylist" disabled>Criar playlist com a música</button>
       <div id="result" class="card" hidden></div>
     </section>
 
     <pre id="log" aria-live="polite"></pre>
   </main>
+  <script src="md5.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
