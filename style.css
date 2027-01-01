@@ -14,21 +14,18 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 #log { white-space: pre-wrap; font-size: .8rem; opacity: .8; }
 details { border: 1px solid #8884; border-radius: 10px; padding: .6rem 1rem; margin: 1rem 0; }
 summary { cursor: pointer; font-weight: 600; }
-/* Um controle por linha, sem sobreposição: no Firefox para Android dois range sobrepostos
-   com pointer-events só no "thumb" não respondem bem ao toque. */
-.slider { margin: .8rem 0; }
-.slider label { display: block; margin: 0 0 .2rem; }
-.slider-row { display: flex; align-items: center; gap: .4rem; }
-.slider-row .step { margin: 0; min-width: 44px; min-height: 44px; font-size: 1.3rem; line-height: 1; padding: 0; }
-.slider input[type=range] {
-  flex: 1; min-width: 0; height: 44px; margin: 0; background: transparent;
-  -webkit-appearance: none; appearance: none;
-}
-.slider input[type=range]::-webkit-slider-runnable-track { height: 8px; background: #8886; border-radius: 4px; }
-.slider input[type=range]::-moz-range-track { height: 8px; background: #8886; border-radius: 4px; }
-.slider input[type=range]::-moz-range-progress { height: 8px; background: #e33a; border-radius: 4px; }
-.slider input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -10px; border-radius: 50%; background: #e33; border: 2px solid #fff; cursor: pointer; }
-.slider input[type=range]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: #e33; border: 2px solid #fff; cursor: pointer; }
+/* Barra de período: uma trilha com duas alças (rangeslider.js). A área de toque tem 48 px de
+   altura e cada alça 44 px, mesmo com a parte visível menor. */
+.rs { padding: 0 22px; margin: .4rem 0 .8rem; }
+.rs-track { position: relative; height: 48px; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: pointer; }
+.rs-track::before { content: ''; position: absolute; left: 0; right: 0; top: 20px; height: 8px; border-radius: 4px; background: #8886; }
+.rs-fill { position: absolute; top: 20px; height: 8px; border-radius: 4px; background: #e33; pointer-events: none; }
+.rs-handle { position: absolute; top: 2px; width: 44px; height: 44px; margin-left: -22px; border-radius: 50%; z-index: 2; outline: none; touch-action: none; }
+.rs-handle::after { content: ''; position: absolute; inset: 9px; border-radius: 50%; background: #e33; border: 3px solid #fff; box-shadow: 0 1px 3px #0006; }
+.rs-handle:focus-visible::after { box-shadow: 0 0 0 3px #e336; }
+.rs-disabled { opacity: .5; }
+.rs-disabled .rs-track { cursor: default; }
+.range-labels { display: flex; justify-content: space-between; gap: .5rem; font-size: .95rem; margin-top: .5rem; }
 .tracks { padding-left: 1.5rem; }
 .tracks li { margin: .5rem 0; }
 .tracks .meta { font-size: .85rem; opacity: .7; }

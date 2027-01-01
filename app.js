@@ -173,33 +173,36 @@ function months() {
   return ForgottenPeriod.createMonths(state.oldestTs, Math.floor(Date.now() / 1000));
 }
 
+let slider = null;
+
 function setupSliders() {
   const p = months();
-  for (const id of ['startRange', 'endRange']) {
-    $(id).min = 0;
-    $(id).max = p.last;
-    $(id).step = 1;
-  }
   const d = p.defaults();
-  $('startRange').value = d.start;
-  $('endRange').value = d.end;
+  if (!slider) {
+    slider = createRangeSlider($('periodSlider'), {
+      max: p.last, start: d.start, end: d.end,
+      labels: ['Mês de início', 'Mês de fim'],
+      onInput: updateSliderLabels,
+    });
+  } else {
+    slider.setMax(p.last);
+    slider.setValues(d.start, d.end);
+  }
   updateSliderLabels();
 }
 
-function updateSliderLabels(ev) {
+function updateSliderLabels() {
+  if (!slider) return;
   const p = months();
-  let a = Number($('startRange').value);
-  let b = Number($('endRange').value);
-  if (a > b) { // o início não passa do fim
-    if (ev?.target?.id === 'startRange') $('startRange').value = a = b; else $('endRange').value = b = a;
-  }
+  const [a, b] = slider.values;
   $('startLabel').textContent = p.label(a);
-  $('endLabel').textContent = b === p.last ? `${p.label(b)} (até hoje)` : p.label(b);
+  $('endLabel').textContent = b === p.last ? `${p.label(b)} (hoje)` : p.label(b);
 }
 
 function periodTs() {
   const p = months();
-  return { startTs: p.startTs(Number($('startRange').value)), endTs: p.endTs(Number($('endRange').value)) };
+  const [a, b] = slider.values;
+  return { startTs: p.startTs(a), endTs: p.endTs(b) };
 }
 
 async function loadOldest() {
@@ -412,8 +415,7 @@ function updateUi() {
   $('lbLogout').hidden = !user;
   $('periodBox').hidden = !user;
   $('analyze').disabled = busy || !state.oldestTs;
-  $('startRange').disabled = $('endRange').disabled = busy || !state.oldestTs;
-  document.querySelectorAll('button.step').forEach((b) => { b.disabled = busy || !state.oldestTs; });
+  slider?.setDisabled(busy || !state.oldestTs);
   $('playlistBox').hidden = !state.tracks.length;
   $('googleLogin').textContent = state.accessToken ? 'Conectado ao Google' : 'Entrar com Google';
   $('createPlaylist').disabled = !(state.accessToken && state.tracks.length);
@@ -457,13 +459,6 @@ async function init() {
   $('useUsername').addEventListener('click', guard(async () => { useUsername(); updateUi(); await loadOldest(); }));
   $('lbUser').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('useUsername').click(); });
   $('lbLogout').addEventListener('click', logout);
-  $('startRange').addEventListener('input', updateSliderLabels);
-  $('endRange').addEventListener('input', updateSliderLabels);
-  document.querySelectorAll('button.step').forEach((btn) => btn.addEventListener('click', () => {
-    const input = $(btn.dataset.target);
-    input.value = Math.min(Number(input.max), Math.max(0, Number(input.value) + Number(btn.dataset.delta)));
-    updateSliderLabels({ target: input });
-  }));
   $('analyze').addEventListener('click', guard(analyze));
   $('cancel').addEventListener('click', () => state.abort?.abort());
   $('forgetHistory').addEventListener('click', guard(forgetHistory));
