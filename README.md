@@ -2,7 +2,7 @@
 
 Gerador de playlists no YouTube Music com músicas que você não escuta faz muito tempo, a partir do seu histórico no ListenBrainz.
 
-Um app web que roda **só no navegador**. Você entra com a sua conta do ListenBrainz, escolhe um período por mês e ano e o app mostra as 10 músicas que você mais ouviu nesse período e não ouviu nenhuma vez do fim do período até hoje. Depois você entra no Google e ele cria uma playlist privada no YouTube Music com elas.
+Um app web que roda **só no navegador**. Você entra com a sua conta do ListenBrainz, escolhe um período por mês e ano e o app mostra as músicas que você mais ouviu nesse período e pouco ou nada ouviu do fim do período até hoje (50 por padrão; a quantidade e as escutas recentes permitidas são ajustáveis). Depois você entra no Google e ele cria uma playlist privada no YouTube Music com elas.
 
 Endereço (GitHub Pages): https://phms.github.io/forgotten-tracks/
 
