@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://ws.audioscrobbler.com https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/; img-src 'self' https: data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src https://ws.audioscrobbler.com https://*.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/; img-src 'self' https: data:; base-uri 'none'; form-action 'none'">
   <title>Last.fm → YouTube Music</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -16,7 +16,7 @@
 
     <details id="configBox">
       <summary>Configuração</summary>
-      <p class="hint">Fica guardado só neste navegador (localStorage), nunca no repositório.</p>
+      <p class="hint">Só é preciso se o config.js do site não estiver preenchido. Fica guardado só neste navegador (localStorage).</p>
       <label>API key do Last.fm
         <input id="lastfmKey" autocomplete="off" spellcheck="false" placeholder="32 caracteres">
       </label>
@@ -48,6 +48,7 @@
 
     <pre id="log" aria-live="polite"></pre>
   </main>
+  <script src="config.js"></script>
   <script src="md5.js"></script>
   <script src="app.js"></script>
 </body>

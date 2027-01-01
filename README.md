@@ -4,7 +4,7 @@ Prova de conceito: um app web que roda **só no navegador**. Você entra no Last
 
 Endereço (GitHub Pages): https://phms.github.io/lastfm-ytmusic/
 
-Não há servidor nem banco de dados. A configuração e a sessão do Last.fm ficam só no `localStorage` do seu navegador. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
+Não há servidor nem banco de dados. A sessão do Last.fm fica só no `localStorage` do navegador de quem usa. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
 
 ## Como funciona
 
@@ -14,44 +14,54 @@ Não há servidor nem banco de dados. A configuração e a sessão do Last.fm fi
 
 ### O shared secret do Last.fm
 
-O login web do Last.fm exige assinar `auth.getSession` com o *shared secret* da conta de API. Sem servidor, não há como fazer isso sem o segredo estar no navegador. A escolha aqui:
+O login web do Last.fm exige assinar `auth.getSession` com o *shared secret* da conta de API. A chave (API key) e o Client ID do Google são públicos; o segredo não. Para que quem abre o app só clique em **Entrar**, sem colar nada, o `config.js` do site precisa de uma destas duas opções:
 
-- O segredo **nunca** vai para o repositório nem para o código publicado.
-- Cada pessoa cola a própria API key e o próprio *shared secret* na tela de Configuração, e eles ficam só no `localStorage` daquele navegador.
-- A página tem uma Content-Security-Policy que só permite scripts do próprio site e do login do Google, e só conversa com o Last.fm e as APIs do Google.
+- **A) Função de assinatura (recomendado):** a pasta `worker/` tem um Cloudflare Worker mínimo que recebe o token do Last.fm, assina com o segredo guardado nele e devolve a sessão. Ele não guarda nada e só aceita chamadas da origem do app. O segredo nunca aparece no site nem no repositório.
+- **B) Segredo no `config.js`:** funciona sem nada além do GitHub Pages, mas o segredo fica visível para qualquer pessoa no repositório público e no site. Quem o tiver pode se passar pelo seu app de API do Last.fm (não dá acesso à sua senha nem à sua conta). Se vazar, gere outro em last.fm/api/accounts.
 
-O risco que sobra: quem tiver acesso a esse navegador (ou a uma extensão com permissão na página) consegue ler o segredo. O segredo só serve para assinar chamadas da API do Last.fm em nome daquela conta de API; ele não é a senha do Last.fm. Se vazar, gere um novo em last.fm/api/accounts. Para um app aberto a outras pessoas, o certo é um backend mínimo (por exemplo, uma função serverless) só para assinar o `auth.getSession`.
+Sem nenhuma das duas, o painel **Configuração** aparece e cada pessoa cola a própria API key e o próprio segredo, que ficam só no `localStorage` dela.
 
-## Configuração (uma vez)
+A página tem uma Content-Security-Policy que só permite scripts do próprio site e do login do Google, e só conversa com o Last.fm, `*.workers.dev` e as APIs do Google.
+
+## Configuração (uma vez, feita pelo dono do app)
 
 ### 1. API key e shared secret do Last.fm
 1. Entre em https://www.last.fm/api/account/create
 2. Preencha nome e descrição. Em **Callback URL**, coloque `https://phms.github.io/lastfm-ytmusic/`.
-3. Copie a **API key** e o **Shared secret**.
+3. Copie a **API key** para `lastfmApiKey` no `config.js`. Guarde o **Shared secret** para o passo 3.
 
 ### 2. Client ID OAuth do Google
 1. No [Google Cloud Console](https://console.cloud.google.com/), crie um projeto (ou use um existente).
 2. **APIs e serviços → Biblioteca**: ative a **YouTube Data API v3**.
-3. **Tela de consentimento OAuth** (Google Auth Platform): tipo **Externo**, preencha o básico e, em **Público / Usuários de teste**, adicione o seu Gmail. Deixe o app em modo de teste.
+3. **Tela de consentimento OAuth** (Google Auth Platform): tipo **Externo**, preencha o básico e, em **Público / Usuários de teste**, adicione os Gmails de quem vai usar. Em modo de teste, só esses usuários conseguem entrar (até 100).
 4. **Credenciais → Criar credenciais → ID do cliente OAuth**, tipo **Aplicativo da Web**.
-5. Em **Origens JavaScript autorizadas**, adicione:
-   - `https://phms.github.io` (GitHub Pages)
-   - `http://localhost:8000` (opcional, para rodar na sua máquina)
-6. Copie o **Client ID** (`....apps.googleusercontent.com`). Não há *client secret* no fluxo do navegador.
+5. Em **Origens JavaScript autorizadas**, adicione `https://phms.github.io` (e `http://localhost:8000` se quiser testar local).
+6. Copie o **Client ID** (`....apps.googleusercontent.com`) para `googleClientId` no `config.js`. Não há *client secret* no fluxo do navegador.
 
 A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist criada aqui gasta cerca de 200 (busca 100 + playlist 50 + item 50).
 
-### 3. GitHub Pages
-1. No repositório: **Settings → Pages → Build and deployment**: *Deploy from a branch*, branch `main`, pasta `/ (root)`, **Save**.
-2. Em um ou dois minutos o app fica em https://phms.github.io/lastfm-ytmusic/.
+### 3. Assinatura do login do Last.fm
+**Opção A, Worker (recomendado):**
+```bash
+cd worker
+npx wrangler login
+npx wrangler secret put LASTFM_API_KEY
+npx wrangler secret put LASTFM_SHARED_SECRET
+npx wrangler deploy
+```
+Copie a URL que o deploy mostra (`https://lastfm-ytmusic-auth.<sua-conta>.workers.dev`) para `lastfmSignerUrl` no `config.js`. O plano gratuito da Cloudflare basta.
 
-Pages em repositório **privado** só existe em planos pagos do GitHub (Pro, Team, Enterprise). No plano gratuito o repositório precisa ser público. Não há nenhuma chave no código, então tornar público expõe só o código. Mesmo num repositório privado, o site do Pages em si fica acessível para quem tiver o endereço.
+**Opção B:** cole o shared secret em `lastfmSecret` no `config.js` (ele fica público).
+
+### 4. GitHub Pages
+1. **Settings → General → Danger Zone → Change visibility → Public** (no plano gratuito, o Pages exige repositório público).
+2. **Settings → Pages → Build and deployment**: *Deploy from a branch*, branch `main`, pasta `/ (root)`, **Save**.
+3. Em um ou dois minutos o app fica em https://phms.github.io/lastfm-ytmusic/. Cada commit na `main` publica de novo.
 
 ## Uso
-1. Abra o app e preencha a **Configuração** (API key, shared secret, Client ID). Clique em **Salvar**.
-2. **Entrar no Last.fm** e autorize. Ao voltar, o app mostra a última música.
-3. **Entrar com Google** e autorize o acesso ao YouTube.
-4. **Criar playlist com a música**. Aparece o link para abrir no YouTube Music.
+1. **Entrar no Last.fm**: você vai para a página do Last.fm, autoriza o app e volta. O app mostra a última música.
+2. **Entrar com Google** e autorize o acesso ao YouTube.
+3. **Criar playlist com a música**. Aparece o link para abrir no YouTube Music.
 
 **Apagar dados deste navegador** limpa a configuração e a sessão do Last.fm e revoga o token do Google.
 

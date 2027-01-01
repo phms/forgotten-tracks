@@ -1,5 +1,6 @@
 // Prova de conceito: última música do Last.fm -> nova playlist no YouTube (YouTube Music).
-// Roda 100% no navegador. Nenhum segredo fica no código; a configuração fica no localStorage.
+// Roda 100% no navegador. A configuração pública vem de config.js; o que faltar pode ser preenchido
+// no painel de Configuração e fica só no localStorage.
 
 const LASTFM_API = 'https://ws.audioscrobbler.com/2.0/';
 const YT_API = 'https://www.googleapis.com/youtube/v3';
@@ -17,8 +18,23 @@ function log(msg) {
 // ---------- Configuração ----------
 const SESSION_KEY = 'lastfm-ytmusic-lastfm-session';
 
-function loadConfig() {
+const BUILT_IN = window.APP_CONFIG || {};
+
+function loadLocalConfig() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { return {}; }
+}
+// O que está em config.js vale primeiro; o painel de Configuração só completa o que faltar.
+function loadConfig() {
+  const local = loadLocalConfig();
+  return {
+    lastfmKey: BUILT_IN.lastfmApiKey || local.lastfmKey || '',
+    lastfmSecret: BUILT_IN.lastfmSecret || local.lastfmSecret || '',
+    lastfmSignerUrl: BUILT_IN.lastfmSignerUrl || '',
+    googleClientId: BUILT_IN.googleClientId || local.googleClientId || '',
+  };
+}
+function builtInComplete() {
+  return !!(BUILT_IN.lastfmApiKey && BUILT_IN.googleClientId && (BUILT_IN.lastfmSignerUrl || BUILT_IN.lastfmSecret));
 }
 function saveConfig() {
   const cfg = {
@@ -79,7 +95,8 @@ async function lastfmCall(params) {
 
 function startLastfmLogin() {
   const cfg = loadConfig();
-  if (!cfg.lastfmKey || !cfg.lastfmSecret) {
+  if (!cfg.lastfmKey || !(cfg.lastfmSecret || cfg.lastfmSignerUrl)) {
+    $('configBox').hidden = false;
     $('configBox').open = true;
     throw new Error('Preencha a API key e o shared secret do Last.fm em Configuração e clique em Salvar.');
   }
@@ -92,9 +109,23 @@ async function finishLastfmLogin(token) {
   // Tira o token da barra de endereço (ele só vale uma vez).
   history.replaceState(null, '', callbackUrl());
   const cfg = loadConfig();
-  if (!cfg.lastfmKey || !cfg.lastfmSecret) throw new Error('Configuração do Last.fm não encontrada neste navegador.');
-  const params = { method: 'auth.getSession', api_key: cfg.lastfmKey, token };
-  const data = await lastfmCall({ ...params, api_sig: lastfmSign(params, cfg.lastfmSecret) });
+  let data;
+  if (cfg.lastfmSignerUrl) {
+    // Caminho A: a função assina e devolve a sessão; o segredo não passa pelo navegador.
+    const res = await fetch(cfg.lastfmSignerUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(`Last.fm: ${data.message || res.statusText}`);
+  } else if (cfg.lastfmKey && cfg.lastfmSecret) {
+    // Caminho B: assina aqui no navegador com o shared secret.
+    const params = { method: 'auth.getSession', api_key: cfg.lastfmKey, token };
+    data = await lastfmCall({ ...params, api_sig: lastfmSign(params, cfg.lastfmSecret) });
+  } else {
+    throw new Error('Configuração do Last.fm não encontrada.');
+  }
   const session = { name: data.session.name, key: data.session.key };
   localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   log(`Entrou no Last.fm como ${session.name}.`);
@@ -112,9 +143,12 @@ async function fetchLastTrack() {
   const cfg = loadConfig();
   const session = loadSession();
   if (!session) throw new Error('Entre no Last.fm primeiro.');
-  // Chamada assinada com a sessão: funciona mesmo se o perfil esconde o histórico recente.
-  const params = { method: 'user.getRecentTracks', user: session.name, limit: '1', api_key: cfg.lastfmKey, sk: session.key };
-  const data = await lastfmCall({ ...params, api_sig: lastfmSign(params, cfg.lastfmSecret) });
+  // Sem segredo no navegador, a leitura é pública (basta a API key e o nome da conta).
+  // Com segredo, a chamada é assinada e funciona mesmo se o perfil esconde o histórico recente.
+  const params = { method: 'user.getRecentTracks', user: session.name, limit: '1', api_key: cfg.lastfmKey };
+  const data = cfg.lastfmSecret
+    ? await lastfmCall({ ...params, sk: session.key, api_sig: lastfmSign({ ...params, sk: session.key }, cfg.lastfmSecret) })
+    : await lastfmCall(params);
   const t = data.recenttracks?.track?.[0];
   if (!t) throw new Error('Nenhuma música no histórico do Last.fm.');
   return {
@@ -257,11 +291,16 @@ function guard(fn) {
 }
 
 async function init() {
-  const cfg = loadConfig();
-  $('lastfmKey').value = cfg.lastfmKey || '';
-  $('lastfmSecret').value = cfg.lastfmSecret || '';
-  $('googleClientId').value = cfg.googleClientId || '';
-  if (!cfg.lastfmKey || !cfg.lastfmSecret || !cfg.googleClientId) $('configBox').open = true;
+  const local = loadLocalConfig();
+  $('lastfmKey').value = local.lastfmKey || '';
+  $('lastfmSecret').value = local.lastfmSecret || '';
+  $('googleClientId').value = local.googleClientId || '';
+  if (builtInComplete()) {
+    $('configBox').hidden = true; // app publicado já configurado: ninguém precisa colar nada
+  } else {
+    const cfg = loadConfig();
+    if (!cfg.lastfmKey || !(cfg.lastfmSecret || cfg.lastfmSignerUrl) || !cfg.googleClientId) $('configBox').open = true;
+  }
 
   $('saveConfig').addEventListener('click', () => saveConfig());
   $('clearConfig').addEventListener('click', () => clearConfig());
