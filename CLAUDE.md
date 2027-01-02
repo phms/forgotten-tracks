@@ -4,17 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Forgotten Tracks: a browser-only static web app. It reads a user's ListenBrainz history, picks the tracks they played most in a chosen period and rarely or never since, and creates a private YouTube Music playlist with them. Plain HTML/CSS/JS: no build step, dependencies, `package.json`, linter or backend. `README.md` (pt-BR) describes the behaviour in detail; update it when behaviour changes. UI text is pt-BR.
+Forgotten Tracks: a browser-only static web app. It reads a user's ListenBrainz history, picks the tracks they played most in a chosen period and rarely or never since, and creates a private YouTube Music playlist with them. Plain HTML/CSS/JS: no build step, dependencies, `package.json`, linter or backend. `forgotten_tracks.py` is a local companion script (Python 3.8+, standard library only) that does the selection from a Last.fm export and writes a small list the app can open instead of using ListenBrainz. `README.md` (pt-BR) describes the behaviour in detail; update it when behaviour changes. UI text is pt-BR.
 
 ## Commands
 
 ```bash
-# All tests (Node 18+). TZ matters: months are computed in the local time zone.
+# All tests (Node 18+; tests/script.test.cjs also needs python3 and is skipped without it). TZ matters: months are computed in the local time zone.
 TZ=America/Sao_Paulo node --test tests/*.test.cjs
 
 # One file / one test by name
 TZ=America/Sao_Paulo node --test tests/selection.test.cjs
 TZ=America/Sao_Paulo node --test --test-name-pattern="grafias" tests/selection.test.cjs
+
+# Local script: Last.fm export(s) -> list to open in the app
+python3 forgotten_tracks.py history.json [incremental.json] --inicio 2012-01 --fim 2015-12 --quantidade 50 --recentes 0
 
 # Run locally (file:// breaks the logins; port 8000 is the one the README sets up for OAuth)
 python3 -m http.server 8000
@@ -37,8 +40,12 @@ Classic scripts, not ES modules. Every file except `config.js` and `app.js` is a
 
 Flow of an analysis: `app.js` `analyze()` → `ensureHistory` (`history.js`) fetches only the missing stretches through the `listenbrainz.js` client → `selectForgotten` (`selection.js`) → `buildPlaylist` (`playlist.js`). Changing the track count or allowed recent plays only reruns the selection on `state.listens`.
 
+Flow of an opened list: `forgotten_tracks.py` writes `forgotten-tracks-list` version 1 → `app.js` `openList()` → `parse` (`tracklist.js`) validates it → the same `state.tracks`/`state.range`, estimate and `buildPlaylist`. While `state.list` is set, the period section is hidden; `resetAnalysis()` closes the list.
+
 Invariants that span files:
 
+- **The Python selection must match the JS one.** `forgotten_tracks.py` ports `selection.js` (normalization, grouping, tie-breaks) and `period.js`; `tests/script.test.cjs` compares both on invented histories and on 20,000 awkward strings. Change a rule in both places. JS regex semantics are spelled out there on purpose (`\s`, `.`, ASCII `\b`/`\d`), and only listens from the start of the period are passed to the selection, as in the app.
+- **The list file format is shared** by `forgotten_tracks.py` (writer) and `tracklist.js` (reader). An incompatible change needs a new version number in both.
 - **The cache is one contiguous, fully read range** `[fromTs, toTs)` per user. `listensBetween` pages from newest to oldest and passes `onPage(listens, coveredFromTs)`, guaranteeing that everything in `[coveredFromTs, toTs)` was delivered; `ensureHistory` relies on this to save interrupted reads safely. Newer listens are merged only once their read completes. The demo client in `app.js` must honour the same contract.
 - **Cached listens are in the compact format** produced by `fromListenBrainz` in `selection.js`, and IndexedDB has no migration. Adding a field there leaves already cached listens without it until the user rereads everything.
 - **A count mismatch never triggers an automatic reread.** `countDiff` only shows a notice, because during a ListenBrainz import the whole history would be reread on every analysis.
@@ -49,7 +56,8 @@ Invariants that span files:
 ## Constraints
 
 - The CSP in `index.html` allows only same-origin scripts and styles plus Google login, with no inline scripts or styles. A new external host must be added to it.
-- Text from ListenBrainz is untrusted: insert it with `textContent`, never as HTML.
+- Text from ListenBrainz and from an opened list file is untrusted: insert it with `textContent`, never as HTML.
 - Everything in `config.js` is public by design, including `musicbrainzClientSecret` (MusicBrainz does not treat it as secret for public apps).
 - **No Google Client ID in the repository.** Each user creates their own and pastes it in the page (step 2, `#googleIdBox`); `clientid.js` validates it and it lives only in `localStorage` (`lb-ytmusic-config`). Do not add a built-in fallback, and never commit or log a real ID. The page guide and the README list the same steps: keep them in sync.
+- **Public repository: no real listening history.** `.gitignore` excludes every `*.json` so an export or a list is not committed by accident. Tests use invented data only.
 - New browser storage must also be cleared in `clearAll()` ("Apagar dados deste navegador").

@@ -22,6 +22,7 @@ const state = {
   tracks: [],               // resultado da análise
   listens: null,            // escutas desde o início do período (para refazer a seleção sem ler de novo)
   range: null,              // { startTs, endTs } da análise mostrada
+  list: null,               // lista do forgotten_tracks.py aberta no lugar da análise (tracklist.js)
   abort: null,
 };
 // ?demo na URL: histórico inventado, sem chamar o ListenBrainz (para testar a página).
@@ -175,6 +176,7 @@ async function finishMusicBrainzLogin(params) {
 function useUsername() {
   const name = $('lbUser').value.trim();
   if (!name) throw new Error('Digite o usuário do ListenBrainz.');
+  resetAnalysis(); // fecha a lista aberta, se houver: agora vale o ListenBrainz
   saveUser({ name, via: 'username' });
   log(`Usando o usuário ${name}.`);
 }
@@ -184,6 +186,8 @@ function resetAnalysis() {
   state.listens = null;
   state.tracks = [];
   state.range = null;
+  state.list = null;
+  $('listMsg').textContent = '';
   $('tracks').hidden = true;
   $('result').hidden = true;
   $('progress').textContent = '';
@@ -364,6 +368,44 @@ async function forgetHistory() {
   log('Histórico guardado apagado deste navegador. A próxima análise lê tudo de novo.');
 }
 
+// ---------- Lista pronta, feita no computador ----------
+// Entra no lugar da análise: o resto (lista na tela, estimativa, playlist, cota) é o mesmo.
+async function openList(file) {
+  const list = await ForgottenTrackList.readFile(file);
+  const { oldestTs } = state; // o período do ListenBrainz continua pronto para quando a lista for fechada
+  resetAnalysis();
+  Object.assign(state, { oldestTs, list, tracks: list.tracks, range: list.range });
+  const { range, options, source, tracks } = list;
+  $('listInfo').textContent = `${tracks.length} ${tracks.length === 1 ? 'música' : 'músicas'}, de ${fmtDate(range.startTs)} a ${fmtDate(range.endTs)}.` +
+    (options ? ` Escutas recentes permitidas: ${options.maxRecent}.` : '') +
+    (source ? ` Histórico com ${source.listens.toLocaleString('pt-BR')} escutas, até ${fmtDate(source.lastListen)}.` : '');
+  renderTracks();
+  updateEstimate();
+  updateUi();
+  $('listMsg').textContent = 'Lista aberta. Confira as músicas abaixo e crie a playlist.';
+  log(`Lista aberta: ${tracks.length} músicas.`);
+}
+
+async function onListFile(ev) {
+  const input = ev.currentTarget;
+  const file = input.files[0];
+  if (!file) return;
+  try { await openList(file); } catch (e) {
+    $('listMsg').textContent = e.message + (state.list ? ' A lista anterior continua aberta.' : '');
+    log(e.message);
+  }
+  input.value = ''; // deixa abrir de novo o mesmo arquivo, depois de rodar o script outra vez
+}
+
+function closeList() {
+  const { oldestTs } = state;
+  resetAnalysis();
+  state.oldestTs = oldestTs;
+  updateEstimate();
+  updateUi();
+  log('Lista fechada. O arquivo continua no seu computador.');
+}
+
 // Campos de quantidade e de escutas recentes. Valor inválido: avisa e não segue.
 const MAX_TRACKS = 100;
 function readOptions() {
@@ -421,7 +463,7 @@ function select(opts = readOptions()) {
 }
 
 function renderTracks() {
-  const ol = $('tracks');
+  const ol = $(state.list ? 'listTracks' : 'tracks');
   ol.replaceChildren();
   for (const t of state.tracks) {
     const li = document.createElement('li');
@@ -439,7 +481,7 @@ function renderTracks() {
 }
 
 // Ícone discreto que abre as grafias juntadas. <details> funciona com toque, teclado e leitor de tela.
-// Os textos vêm do ListenBrainz: entram só como texto (textContent), nunca como HTML.
+// Os textos vêm do ListenBrainz ou do arquivo aberto: entram só como texto (textContent), nunca como HTML.
 function spellingsBox(t) {
   const box = document.createElement('details');
   box.className = 'spellings';
@@ -651,7 +693,9 @@ function updateUi() {
   $('usernameBox').hidden = !!user;
   $('usernameLabel').textContent = mb ? 'Ou digite o usuário do ListenBrainz' : 'Usuário do ListenBrainz';
   $('lbLogout').hidden = !user;
-  $('periodBox').hidden = !user;
+  $('periodBox').hidden = !user || !!state.list;
+  $('listBox').hidden = !state.list;
+  $('listFile').disabled = busy;
   $('analyze').disabled = busy || !state.oldestTs;
   slider?.setDisabled(busy || !state.oldestTs);
   for (const id of ['startMonth', 'startYear', 'endMonth', 'endYear']) $(id).disabled = busy || !state.oldestTs;
@@ -711,6 +755,8 @@ async function init() {
   $('lbUser').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('useUsername').click(); });
   $('lbLogout').addEventListener('click', logout);
   $('analyze').addEventListener('click', guard(analyze));
+  $('listFile').addEventListener('change', onListFile);
+  $('closeList').addEventListener('click', closeList);
   for (const side of ['start', 'end']) {
     $(side + 'Month').addEventListener('change', () => onDateField(side));
     $(side + 'Year').addEventListener('change', () => onDateField(side));

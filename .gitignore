@@ -1,3 +1,6 @@
 .DS_Store
 node_modules/
 .env
+__pycache__/
+# Repositório público: históricos do Last.fm e listas geradas não entram.
+*.json

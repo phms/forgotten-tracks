@@ -6,6 +6,8 @@ Um app web que roda **só no navegador**. Você entra com a sua conta do ListenB
 
 Endereço (GitHub Pages): https://phms.github.io/forgotten-tracks/
 
+Quem tem o histórico do Last.fm em arquivo pode dispensar o ListenBrainz: um script em Python escolhe as músicas no computador, com as mesmas regras, e o app cria a playlist a partir da lista que ele grava. Veja [A partir do arquivo do Last.fm](#a-partir-do-arquivo-do-lastfm).
+
 Não há servidor nem banco de dados. Tudo fica no navegador de quem usa: no `localStorage`, o nome da conta do ListenBrainz, o seu Client ID do Google, os vídeos do YouTube já achados e a playlist que parou no meio, se houver; no IndexedDB, o histórico lido, separado por conta. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
 
 ## Como funciona
@@ -31,7 +33,7 @@ Pela documentação atual do Google (mudança de 1º/6/2026), são dois limites 
 Uma playlist de 50 músicas gasta cerca de 2.550 unidades e até 50 buscas: dá para **2 por dia** quando todas precisam de busca, e até 3 quando os vídeos já são conhecidos. A tela mostra o custo estimado antes de criar. Se a cota acabar no meio, o que entrou fica na playlist, a tela diz quantas faltam e o botão vira **Continuar a playlist**: no dia seguinte ele adiciona só as que faltam, na mesma playlist, sem repetir as que já estão lá. Para desistir dela e criar outra, use **Esquecer a playlist que parou**: ela continua no YouTube com o que já entrou.
 
 ## Testes
-A seleção, a leitura paginada, o histórico guardado, os limites de mês, a montagem da playlist e a conferência do Client ID têm testes com dados de exemplo (Node 18 ou mais novo):
+A seleção, a leitura paginada, o histórico guardado, os limites de mês, a montagem da playlist, a conferência do Client ID, a lista aberta e o script em Python têm testes com dados inventados (Node 18 ou mais novo; os do script também precisam do `python3` e são pulados sem ele):
 ```bash
 TZ=America/Sao_Paulo node --test tests/*.test.cjs
 ```
@@ -90,12 +92,42 @@ python3 -m http.server 8000
 ```
 Abra http://localhost:8000. Abrir o `index.html` direto do disco (`file://`) não funciona com os logins.
 
-## Arquivo com o histórico do Last.fm
+## A partir do arquivo do Last.fm
+O `forgotten_tracks.py` lê o histórico exportado do Last.fm, escolhe as músicas com as mesmas regras do app e grava uma lista pequena. O app abre essa lista e cria a playlist. O histórico fica no seu computador: o script não acessa a internet, e o app só recebe a lista. Não precisa instalar nada além do Python 3.8 ou mais novo.
+
+1. Na pasta do projeto, rode o script com o arquivo do histórico:
+   ```bash
+   python3 forgotten_tracks.py historico.json --inicio 2012-01 --fim 2015-12
+   ```
+   Para somar um arquivo incremental, passe os dois. Uma escuta que está nos dois (mesma data, artista e música) conta uma vez só:
+   ```bash
+   python3 forgotten_tracks.py historico.json incremental.json --inicio 2012-01 --fim 2015-12
+   ```
+2. O script mostra as músicas escolhidas e grava, na pasta atual, um arquivo como `forgotten-tracks-2012-01_2015-12.json`.
+3. Abra o [app](https://phms.github.io/forgotten-tracks/) e, no passo 1, escolha esse arquivo em **Ou abra uma lista pronta**. Não é preciso entrar no ListenBrainz.
+4. Confira a lista, **Entre com Google** (com o seu Client ID, passo 2 da página) e clique em **Criar playlist com estas músicas**. A estimativa de cota, os vídeos já achados e o **Continuar a playlist** funcionam como no uso normal. **Fechar a lista** volta ao ListenBrainz.
+
+| Opção | O que faz | Padrão |
+|---|---|---|
+| `--inicio AAAA-MM` | primeiro mês do período | mês da primeira escuta |
+| `--fim AAAA-MM` | último mês do período, inteiro | 12 meses atrás, como no app |
+| `--quantidade N` | músicas na playlist, de 1 a 100 | 50 |
+| `--recentes N` | escutas permitidas depois do fim do período | 0 |
+| `--saida arquivo.json` | onde gravar a lista | `forgotten-tracks-INICIO_FIM.json` |
+
+- **Formatos:** uma lista de páginas em que cada página é uma lista de faixas, ou um objeto com `track`. Dá para misturar os dois. A faixa "tocando agora", que vem sem data, é ignorada.
+- **Até quando vale:** as escutas recentes vão só até a última escuta do arquivo. Para incluir as de agora, junte um incremental.
+- **Mesmas regras:** os meses seguem o fuso do computador. A junção de grafias é a do app, com o `mbid` da faixa no Last.fm no lugar do `recording_mbid` do ListenBrainz; como esses identificadores vêm de fontes diferentes, uma ou outra grafia pode ser juntada num e não no outro.
+- **Vídeos:** o Last.fm não informa o vídeo do YouTube, então cada música ainda não procurada neste navegador gasta uma busca.
+- **Outros alfabetos:** a normalização só guarda letras latinas sem acento e números. Músicas com artista e título em cirílico ou japonês, por exemplo, ficam com a mesma chave e contam como uma só, no app e no script. O script avisa quando isso pode ter acontecido.
+- **Tamanho:** num histórico inventado de 256 mil escutas (188 MB), levou cerca de 3 segundos e 100 MB de memória.
+
+### De onde vem o arquivo
 O arquivo JSON com o histórico completo do Last.fm foi obtido em 01/01/2027 neste site: https://lastfm.ghan.nl/export/
 
 Para extração incremental de um período específico, usar https://mainstream.ghan.nl/export.html
 
-O app não lê esse arquivo: as escutas vêm do ListenBrainz. O arquivo não está neste repositório.
+O app não abre esses arquivos direto, só a lista gravada pelo script. Eles não estão neste repositório, e o `.gitignore` deixa de fora todo `.json`, para que um histórico ou uma lista não suba por engano.
 
 ## Próximos passos
 - Reaproveitar uma playlist existente em vez de criar uma nova a cada vez.

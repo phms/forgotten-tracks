@@ -59,3 +59,5 @@ h1.brand img { width: 48px; height: 48px; flex: none; }
 .guide li { margin: .6rem 0; }
 .guide code { overflow-wrap: anywhere; }
 #googleIdShort { overflow-wrap: anywhere; }
+
+.alt { margin-top: 1rem; padding-top: .6rem; border-top: 1px solid #8884; }
