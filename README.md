@@ -86,5 +86,10 @@ python3 -m http.server 8000
 ```
 Abra http://localhost:8000. Abrir o `index.html` direto do disco (`file://`) não funciona com os logins.
 
+## Arquivo com o histórico do Last.fm
+O arquivo JSON com o histórico completo do Last.fm foi obtido em 01/01/2027 neste site: https://lastfm.ghan.nl/export/
+
+O app não lê esse arquivo: as escutas vêm do ListenBrainz. O arquivo não está neste repositório.
+
 ## Próximos passos
 - Reaproveitar uma playlist existente em vez de criar uma nova a cada vez.
