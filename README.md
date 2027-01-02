@@ -93,6 +93,8 @@ Abra http://localhost:8000. Abrir o `index.html` direto do disco (`file://`) nã
 ## Arquivo com o histórico do Last.fm
 O arquivo JSON com o histórico completo do Last.fm foi obtido em 01/01/2027 neste site: https://lastfm.ghan.nl/export/
 
+Para extração incremental de um período específico, usar https://mainstream.ghan.nl/export.html
+
 O app não lê esse arquivo: as escutas vêm do ListenBrainz. O arquivo não está neste repositório.
 
 ## Próximos passos
