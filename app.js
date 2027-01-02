@@ -8,11 +8,12 @@ const MB_TOKEN = 'https://musicbrainz.org/oauth2/token';
 const MB_USERINFO = 'https://musicbrainz.org/oauth2/userinfo';
 const YT_API = 'https://www.googleapis.com/youtube/v3';
 const YT_SCOPE = 'https://www.googleapis.com/auth/youtube';
+const YT_TIMEOUT_MS = 30000;
 const CONFIG_KEY = 'lb-ytmusic-config';
 const USER_KEY = 'lb-ytmusic-user';
 const PKCE_KEY = 'lb-ytmusic-pkce';
 const VIDEOS_KEY = 'lb-ytmusic-videos';   // vídeos do YouTube já achados, por música
-const PENDING_KEY = 'lb-ytmusic-pending'; // playlist que parou no meio por falta de cota
+const PENDING_KEY = 'lb-ytmusic-pending'; // playlist em andamento ou que parou no meio: { playlistId, title, tracks que faltam }
 
 const BUILT_IN = window.APP_CONFIG || {};
 const $ = (id) => document.getElementById(id);
@@ -24,6 +25,7 @@ const state = {
   range: null,              // { startTs, endTs } da análise mostrada
   list: null,               // lista do forgotten_tracks.py aberta no lugar da análise (tracklist.js)
   abort: null,
+  building: false,          // criando ou continuando uma playlist agora
 };
 // ?demo na URL: histórico inventado, sem chamar o ListenBrainz (para testar a página).
 const DEMO_PARAMS = new URLSearchParams(location.search);
@@ -182,6 +184,7 @@ function useUsername() {
 }
 
 function resetAnalysis() {
+  hideFound();
   state.oldestTs = null;
   state.listens = null;
   state.tracks = [];
@@ -457,6 +460,7 @@ function select(opts = readOptions()) {
   else if (state.tracks.length < opts.limit) msg += ` Só ${state.tracks.length} ${state.tracks.length === 1 ? 'música atende' : 'músicas atendem'} às condições (você pediu ${opts.limit}).`;
   $('progress').textContent = msg;
   renderTracks();
+  hideFound();
   $('result').hidden = true;
   updateEstimate();
   updateUi();
@@ -562,14 +566,20 @@ function saveGoogleId() {
 async function yt(path, { method = 'GET', params = {}, body } = {}) {
   const url = new URL(YT_API + path);
   url.search = new URLSearchParams(params);
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${state.accessToken}`,
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${state.accessToken}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout?.(YT_TIMEOUT_MS),
+    });
+  } catch { // sem resposta: a chamada pode ter valido ou não (playlist.js confere antes de repetir)
+    throw Object.assign(new Error('sem resposta do YouTube'), { network: true });
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401) { state.accessToken = null; updateUi(); }
@@ -595,6 +605,24 @@ const ytOps = {
       body: { snippet: { title, description }, status: { privacyStatus: 'private' } },
     });
     return p.id;
+  },
+  // Playlists da conta, até 1000 (1 unidade de cota por página de 50).
+  async listMine() {
+    const out = [];
+    let pageToken = '';
+    for (let page = 0; page < 20; page++) {
+      const d = await yt('/playlists', { params: { part: 'snippet,contentDetails', mine: 'true', maxResults: '50', ...(pageToken ? { pageToken } : {}) } });
+      for (const p of d.items || []) {
+        out.push({ id: p.id, title: p.snippet?.title, description: p.snippet?.description, publishedAt: p.snippet?.publishedAt, count: p.contentDetails?.itemCount });
+      }
+      pageToken = d.nextPageToken || '';
+      if (!pageToken) break;
+    }
+    return out;
+  },
+  async hasVideo(playlistId, videoId) {
+    const d = await yt('/playlistItems', { params: { part: 'id', playlistId, videoId, maxResults: '1' } });
+    return !!d.items?.length;
   },
   async listVideoIds(playlistId) {
     const ids = [];
@@ -624,6 +652,9 @@ const ytOps = {
 function loadPending() {
   try { return JSON.parse(localStorage.getItem(PENDING_KEY)); } catch { return null; }
 }
+function savePending(pending) {
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch { log('Não consegui guardar o progresso da playlist neste navegador.'); }
+}
 
 function updateEstimate() {
   const pending = loadPending();
@@ -640,29 +671,106 @@ function updateEstimate() {
   $('ytEstimate').textContent = lines.join(' ');
 }
 
+const onYtRetry = ({ attempt, attempts, waitS, error }) => {
+  const why = error.network ? 'sem resposta' : error.message;
+  $('ytProgress').textContent = `O YouTube não aceitou agora (${why}). Tentando de novo em ${waitS} s (tentativa ${attempt} de ${attempts})...`;
+  log(`Nova tentativa em ${waitS} s: ${why}`);
+};
+
+const plural = (n, one, many) => `${n.toLocaleString('pt-BR')} ${n === 1 ? one : many}`;
+
 async function runPlaylist() {
   const pending = loadPending();
   const tracks = pending ? pending.tracks : state.tracks;
   if (!tracks?.length) throw new Error('Encontre as músicas primeiro.');
   const title = pending ? pending.title : `Forgotten Tracks: ${fmtDate(state.range.startTs)} a ${fmtDate(state.range.endTs)}`.slice(0, 150);
-  log(pending ? 'Continuando a playlist...' : 'Criando a playlist...');
-  const r = await ForgottenPlaylist.buildPlaylist({
-    tracks, yt: ytOps, videoCache, pending, title,
-    description: 'Músicas mais ouvidas nesse período e pouco ou nada ouvidas desde então. Criada pelo Forgotten Tracks.',
-    onProgress: ({ index, total, track }) => { $('ytProgress').textContent = `Música ${index + 1} de ${total}: ${track.artist} - ${track.title}`; },
+  if (pending?.playlistId) return fillPlaylist({ tracks, title, playlistId: pending.playlistId });
+
+  // Antes de criar, vê se o app já começou uma com este nome (por exemplo, numa tentativa que parou).
+  hideFound();
+  $('ytProgress').textContent = 'Vendo se esta playlist já foi começada...';
+  await whileBuilding(async () => {
+    try {
+      const found = await ForgottenPlaylist.findStarted({ yt: ytOps, title, tracks, videoCache, onRetry: onYtRetry });
+      if (found.length) showFound(found, { tracks, title });
+      else await fillPlaylist({ tracks, title });
+    } catch (e) {
+      if (!e.status && !e.network) throw e;
+      log(e.message);
+      $('ytProgress').textContent = e.status === 401
+        ? 'O acesso ao Google venceu. Clique em "Entrar com Google" e tente de novo. Nada foi criado.'
+        : `Não consegui ver as suas playlists (${e.message}). Nada foi criado; tente de novo em alguns minutos.`;
+    }
   });
+}
+
+// Enquanto uma playlist é montada, os botões que mexeriam nela ficam desligados.
+async function whileBuilding(fn) {
+  const outer = state.building;
+  state.building = true;
+  updateUi();
+  try { return await fn(); } finally { state.building = outer; updateUi(); }
+}
+
+// Cria a playlist, ou continua a de playlistId, com as músicas de tracks. O que falta é guardado a cada passo:
+// se a página fechar ou algo falhar, "Continuar a playlist" segue dali.
+async function fillPlaylist({ tracks, title, playlistId = '', knownIds = [] }) {
+  hideFound();
+  $('result').hidden = true;
+  log(playlistId ? 'Continuando a playlist...' : 'Criando a playlist...');
+  const r = await whileBuilding(() => ForgottenPlaylist.buildPlaylist({
+    tracks, yt: ytOps, videoCache, title, knownIds,
+    pending: playlistId ? { playlistId } : null,
+    description: `Músicas mais ouvidas nesse período e pouco ou nada ouvidas desde então. ${ForgottenPlaylist.SIGNATURE}`,
+    onProgress: ({ index, total, track }) => { $('ytProgress').textContent = `Música ${index + 1} de ${total}: ${track.artist} - ${track.title}`; },
+    onRetry: onYtRetry,
+    onSave: (p) => savePending({ playlistId: p.playlistId, title, tracks: p.tracks }),
+  }));
   const missing = r.missing.map((t) => `${t.artist} - ${t.title}`);
-  let msg = `${r.added} ${r.added === 1 ? 'música adicionada' : 'músicas adicionadas'}` + (r.skipped ? `, ${r.skipped} já estavam na playlist` : '') + '.';
+  let msg = plural(r.added, 'música adicionada', 'músicas adicionadas') + (r.skipped ? `, ${plural(r.skipped, 'já estava na playlist', 'já estavam na playlist')}` : '') + '.';
   if (missing.length) msg += ` Não achei no YouTube: ${missing.join('; ')}.`;
-  if (r.quotaHit) {
-    localStorage.setItem(PENDING_KEY, JSON.stringify({ playlistId: r.playlistId, title, tracks: r.remaining }));
-    msg += ` A cota do YouTube acabou: faltam ${r.remaining.length}. O que entrou está na playlist; depois que a cota zerar, clique em Continuar a playlist.`;
+  if (r.stopped) {
+    savePending({ playlistId: r.playlistId, title, tracks: r.remaining });
+    log(r.stopped.message);
+    msg += ` ${ForgottenPlaylist.explainStop(r.stopped, r.remaining.length)}`;
   } else {
     localStorage.removeItem(PENDING_KEY);
   }
   $('ytProgress').textContent = msg;
-  if (r.playlistId) renderResult({ id: r.playlistId, snippet: { title } });
+  if (r.playlistId && r.stopped?.kind !== 'gone') renderResult({ id: r.playlistId, snippet: { title } });
   updateEstimate();
+}
+
+// Playlists com este nome que o app já criou: a pessoa escolhe continuar uma delas ou criar outra.
+function showFound(found, { tracks, title }) {
+  const box = $('foundBox');
+  const intro = document.createElement('p');
+  intro.textContent = `${found.length === 1 ? 'Já existe uma playlist' : `Já existem ${found.length} playlists`} "${title}" ${found.length === 1 ? 'criada' : 'criadas'} por este app na sua conta. Quer continuar ${found.length === 1 ? 'nela' : 'uma delas'} ou criar outra?`;
+  box.replaceChildren(intro);
+  for (const f of found) {
+    const p = document.createElement('p');
+    const when = f.publishedAt ? new Date(f.publishedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'data desconhecida';
+    const left = Math.max(0, tracks.length - f.matches);
+    p.textContent = `Criada em ${when}, com ${plural(f.count, 'música', 'músicas')}` +
+      (f.count ? `, ${f.matches} da lista atual` : '') + `. ${left ? `Faltam ${left}.` : 'Não falta nenhuma.'} `;
+    const go = document.createElement('button');
+    go.textContent = 'Continuar nesta';
+    go.addEventListener('click', guard(() => fillPlaylist({ tracks, title, playlistId: f.id })));
+    p.append(document.createElement('br'), go);
+    box.append(p);
+  }
+  const other = document.createElement('button');
+  other.className = 'secondary';
+  other.textContent = 'Criar outra playlist';
+  other.addEventListener('click', guard(() => fillPlaylist({ tracks, title, knownIds: found.map((f) => f.id) })));
+  box.append(other);
+  box.hidden = false;
+  $('ytProgress').textContent = '';
+}
+
+function hideFound() {
+  $('foundBox').hidden = true;
+  $('foundBox').replaceChildren();
 }
 
 function discardPending() {
@@ -695,25 +803,26 @@ function updateUi() {
   $('lbLogout').hidden = !user;
   $('periodBox').hidden = !user || !!state.list;
   $('listBox').hidden = !state.list;
-  $('listFile').disabled = busy;
-  $('analyze').disabled = busy || !state.oldestTs;
+  $('analyze').disabled = busy || state.building || !state.oldestTs;
   slider?.setDisabled(busy || !state.oldestTs);
   for (const id of ['startMonth', 'startYear', 'endMonth', 'endYear']) $(id).disabled = busy || !state.oldestTs;
   const pending = loadPending();
   $('playlistBox').hidden = !state.tracks.length && !pending;
   $('googleLogin').textContent = state.accessToken ? 'Conectado ao Google' : 'Entrar com Google';
   $('createPlaylist').textContent = pending ? `Continuar a playlist (faltam ${pending.tracks.length})` : 'Criar playlist com estas músicas';
-  $('createPlaylist').disabled = !(state.accessToken && (pending || state.tracks.length));
+  $('createPlaylist').disabled = state.building || !(state.accessToken && (pending || state.tracks.length));
   $('discardPending').hidden = !pending;
+  $('listFile').disabled = busy || state.building;
+  for (const id of ['discardPending', 'clearAll', 'closeList', 'trackCount', 'maxRecent', 'useUsername', 'lbLogout']) $(id).disabled = state.building;
 }
 
 function guard(fn) {
   return async (ev) => {
     const btn = ev.currentTarget;
+    const target = btn.closest('#playlistBox') ? 'ytProgress' : 'progress';
     btn.disabled = true;
     try { await fn(); } catch (e) {
       log(e.message);
-      const target = btn.closest('#playlistBox') ? 'ytProgress' : 'progress';
       $(target).textContent = e.message;
     } finally { btn.disabled = false; updateUi(); }
   };
