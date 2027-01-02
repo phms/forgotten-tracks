@@ -116,7 +116,11 @@ const TRICKY = ['The ', 'the', ' - ', '-', '(', ')', '[', ']', 'Remastered', 'Re
 
 check('normalização idêntica à do app em textos difíceis', (dir) => {
   const r = rng(7);
+  // marcas de ao vivo, combinadas ao acaso
+  const LIVE = ['Live', 'live', 'Ao Vivo', 'ao vivo', 'En Vivo', ' (', ')', ' [', ']', ' - ', ' – ', '-', ' ', ' ', ' at ', ' in ', ' on ', ' no ', ' more', 'Version', 'Acoustic', 'Acústico', 'Remix',
+    '1985', "'85", 'Recorded ', 'Remastered', 'Song', 'Forever', ' & ', ' and ', ', ', '/', '東京', '\u00a0', '\n', 'Alive', '!'];
   const texts = ['', 'AC/DC', 'The The', '!!!', ...TRICKY];
+  for (let i = 0; i < 30000; i++) texts.push('Song ' + Array.from({ length: 1 + Math.floor(r() * 8) }, () => LIVE[Math.floor(r() * LIVE.length)]).join(''));
   for (let i = 0; i < 20000; i++) texts.push(Array.from({ length: 1 + Math.floor(r() * 8) }, () => TRICKY[Math.floor(r() * TRICKY.length)]).join(''));
   // e caracteres sorteados de todo o Unicode, com mais peso para as faixas em que há letras
   const anyChar = () => { const c = Math.floor(r() * (r() < 0.8 ? 0x3400 : 0x32000)); return c >= 0xd800 && c < 0xe000 ? '-' : String.fromCodePoint(c); };
@@ -131,14 +135,14 @@ check('normalização idêntica à do app em textos difíceis', (dir) => {
     assert.deepStrictEqual(got, [normalizeArtist(texts[i]), normalizeTitle(texts[i])], JSON.stringify(texts[i]));
     compared += 1;
   });
-  assert.ok(compared > 30000, `só ${compared} textos comparados`);
+  assert.ok(compared > 60000, `só ${compared} textos comparados`);
 });
 
 check('mesma lista que o app, com históricos inventados', (dir) => {
   const songs = [
     ['The Beatles', 'Let It Be'], ['Beatles', 'Let It Be - Remastered 2009'], ['The Beatles', 'Let It Be (Live)'], ['Beyoncé', 'Halo'], ['BEYONCE', 'halo'],
     ['Simon & Garfunkel', 'The Boxer'], ['Simon and Garfunkel', 'The Boxer [Mono]'], ['Daft Punk', 'Get Lucky (feat. Pharrell Williams)'], ['Daft Punk', 'Get Lucky'],
-    ['Os Mutantes', 'Panis et Circenses', 'm1'], ['Mutantes', 'Panis Et Circensis', 'm1'], ['Os Mutantes ', 'Panis et  Circenses'], ['Кино', 'Звезда'], ['Ария', 'Штиль'],
+    ['Os Mutantes', 'Panis et Circenses (Ao Vivo)'], ['Os Mutantes', 'Panis et Circenses', 'm1'], ['Mutantes', 'Panis Et Circensis', 'm1'], ['Os Mutantes ', 'Panis et  Circenses'], ['Кино', 'Звезда'], ['Ария', 'Штиль'],
     ['久石譲', 'Summer'], ['Björk', 'Jóga', 'm2'], ['Bjork', 'Joga (2015 Remaster)', 'm3'], ['Outra', 'Ponte', 'm3'], ['Ramones', 'Rock 🎵'], ['Ramones', 'Rock \u3000!'],
     ['!!!', 'Me and Giuliani'], ['Sigur Rós', 'Untitled'], ['A', 'Música 1'], ['A', 'Música 2'], ['A', 'Música 3'], ['A', 'Musica 3'],
   ];

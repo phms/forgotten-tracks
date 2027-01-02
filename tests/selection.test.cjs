@@ -39,8 +39,9 @@ test('grafias diferentes da mesma música viram uma só', () => {
   assert.strictEqual(textKey('Beyoncé', 'Halo'), textKey('BEYONCE', 'halo'));
   assert.strictEqual(textKey('Daft Punk', 'Get Lucky (feat. Pharrell Williams)'), textKey('Daft Punk', 'Get Lucky'));
   assert.strictEqual(textKey('Simon & Garfunkel', 'The Boxer [Mono]'), textKey('Simon and Garfunkel', 'The Boxer'));
-  // versão ao vivo é outra música
-  assert.notStrictEqual(textKey('Nirvana', 'Lithium (Live)'), textKey('Nirvana', 'Lithium'));
+  // acústica e remix são outra música
+  assert.notStrictEqual(textKey('Nirvana', 'Lithium (Acoustic)'), textKey('Nirvana', 'Lithium'));
+  assert.notStrictEqual(textKey('Nirvana', 'Lithium (Remix)'), textKey('Nirvana', 'Lithium'));
 
   const listens = [
     L(1010, 'The Beatles', 'Let It Be - Remastered 2009'),
@@ -193,4 +194,45 @@ test('chaves de nomes em alfabeto latino não mudam', () => {
     'a|x': ['A', 'X ² Ⅳ 🎵'],
   };
   for (const [key, x] of Object.entries(same)) assert.strictEqual(textKey(...x), key);
+});
+
+test('versões ao vivo contam como a mesma música', () => {
+  const marks = ['(Live)', '[Live]', '(LIVE)', '- Live', '– Live', '-Live', '(Ao Vivo)', '[ao vivo]', '- Ao Vivo', '- Versão Ao Vivo', '(Gravado ao vivo em Porto Alegre)',
+    '(Live at Wembley)', '(Live At The BBC, 1994)', '(Live in Rio)', '(Live from Tokyo)', '(Live on KEXP)', '- Live Version', '(Live Version)', '- Live at Wembley / 1986', '- Live in Rio, 2001',
+    '(Live 1985)', "(Live '85)", '(1985 Live)', '(Live / 1985)', '(Live, 1985)', '(Live - 1985)', '- Live 2009 Remaster', '(Live) [2011 Remaster]', '(Live) - Remastered 2009', '- 2011 Remaster - Live',
+    '- Live [Bonus Track]', '(feat. Fulano) [Live]', '(Recorded Live)', '(Live em São Paulo)', '(En Vivo)', '(Live 東京)', '(Live Session)', '- Live (1999)'];
+  for (const m of marks) assert.strictEqual(textKey('Banda', `Canção Inventada é Tão Longa ${m}`), textKey('Banda', 'Cancao Inventada e Tao Longa'), m);
+  // o resto do título fica
+  assert.strictEqual(textKey('B', "Suíte do Mar - Parte Um (Live)"), textKey('B', "Suíte do Mar - Parte Um"));
+  assert.strictEqual(textKey('B', "Suíte do Mar - Parte Um - Live"), textKey('B', "Suíte do Mar - Parte Um"));
+  assert.strictEqual(textKey('B', 'Live Forever - Live at Knebworth'), textKey('B', 'Live Forever'));
+  assert.strictEqual(textKey('B', 'Кукушка (Live)'), textKey('B', 'Кукушка'));
+});
+
+test('"live" que faz parte do nome não é marca de ao vivo', () => {
+  const titles = ['Live and Let Die', 'Live & Let Die', 'Live Forever', 'Live', 'Ao Vivo', 'Long Live', 'Alive', 'Live Wire', 'Live to Tell', 'Live in Peace',
+    'Medley (Live and Let Die)', 'Medley - Live Forever', 'Song (Long Live)', 'Song (The Way We Live)', 'Song (Live for Today)', 'Song (Live No More)', 'Song (Alive)', 'Song - Liverpool', 'Song (Live-in Lover)', 'Song (Live On)'];
+  const plain = (s) => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z]+/g, ' ').trim();
+  for (const t of titles) assert.strictEqual(textKey('B', t), `b|${plain(t)}`);
+  // o artista nunca perde o "Live"
+  assert.strictEqual(textKey('Live', 'Lightning Crashes'), 'live|lightning crashes');
+  assert.notStrictEqual(textKey('Banda (Live)', 'X'), textKey('Banda', 'X'));
+  // título que é só a marca não fica vazio
+  assert.strictEqual(textKey('B', '(Live)'), 'b|(live)');
+});
+
+test('acústicas e remixes ao vivo continuam separados da versão de estúdio', () => {
+  for (const m of ['(Live Acoustic)', '(Acústico Ao Vivo)', '- Live Acoustic Version', '(Live) [Acoustic]', '(Live Remix)', '(Live Unplugged)']) {
+    assert.notStrictEqual(textKey('B', `Song ${m}`), textKey('B', 'Song'), m);
+  }
+  assert.strictEqual(textKey('B', 'Song (Live Acoustic)'), textKey('B', 'Song (Acoustic)'));
+});
+
+test('ao vivo soma no período e nas escutas recentes; aparece a grafia mais usada', () => {
+  const inPeriod = [L(1010, 'E', 'Música de Teste (Ao Vivo)'), L(1011, 'E', 'Música de Teste (Ao Vivo)'), L(1012, 'E', 'Música de Teste')];
+  const [t] = selectForgotten(inPeriod, START, END);
+  assert.deepStrictEqual([t.title, t.plays, t.spellings], ['Música de Teste (Ao Vivo)', 3, 2]);
+  const later = [...inPeriod, L(1200, 'E', 'Música de Teste - Live')];
+  assert.strictEqual(selectForgotten(later, START, END).length, 0);
+  assert.strictEqual(selectForgotten(later, START, END, { maxRecent: 1 })[0].recentPlays, 1);
 });

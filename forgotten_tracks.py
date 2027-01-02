@@ -194,8 +194,37 @@ SEPARATORS = re.compile(f'[^a-z0-9{OTHER_LETTERS}]+')
 THE = re.compile('^the ')
 
 
+# Marca de versão ao vivo, no começo de um trecho entre parênteses ou depois de um traço (ver selection.js).
+AFTER_LIVE = (
+    rf'at|in|from|on(?={S}+[^{WS}])|versions?|versao|sessions?|recordings?|recorded|performance|take|video|audio|album|bootleg|bonus|show|concert|tour|broadcast|edit|'
+    rf'studio|bbc|radio|mtv|acoustic|acustic[oa]|unplugged|remix|medley|em|na|nos|nas|en|au|aus|im|no(?!{S}+(?:more|longer)\b)')
+LIVE_MARK = (
+    rf'(?:(?:(?:\d{{4}}|recorded|acoustic|bbc|radio|official|studio){S}+)*live'
+    rf"(?:{S}*\Z|{S}*[^\w{WS}'&-]|{S}+-|-{S}|{S}+'?\d|{S}+(?:{AFTER_LIVE})\b)|[^–—-]*\b(?:ao vivo|en vivo|en directo|dal vivo)\b)")
+LIVE_INNER = re.compile(f'{S}*{LIVE_MARK}', re.ASCII)
+LIVE_TAIL = re.compile(rf'(?:{S}+[–—-]{S}*|[–—-]{S}+)({LIVE_MARK}{DOT}*)\Z', re.ASCII)
+LIVE_WORDS = re.compile(r'\b(live|ao vivo|en vivo|en directo|dal vivo)\b', re.ASCII)
+OTHER_VERSION = re.compile(r'\b(acoustic|acustic[oa]|unplugged|remix|rmx|demo|instrumental|karaoke|cover|dub)\b', re.ASCII)
+
+
+def without_live(match):
+    # "(Live Acoustic)" perde só o "live" e fica igual a "(Acoustic)".
+    return LIVE_WORDS.sub(' ', match.group(0)) if OTHER_VERSION.search(match.group(1)) else ''
+
+
 def without_edition(match):
     return '' if EDITION_WORDS.search(match.group(1)) else match.group(0)
+
+
+def without_edition_or_live(match):
+    if EDITION_WORDS.search(match.group(1)):
+        return ''
+    return without_live(match) if LIVE_INNER.match(match.group(1)) else match.group(0)
+
+
+def strip_edition(s):
+    s = TAIL.sub(without_edition, BRACKETS.sub(without_edition_or_live, s), count=1)
+    return LIVE_TAIL.sub(without_live, s, count=1)
 
 
 def basic(s):
@@ -211,7 +240,7 @@ def clean(s):
 
 def normalize_title(title):
     b = basic(title)
-    return clean(TAIL.sub(without_edition, BRACKETS.sub(without_edition, b), count=1)) or tidy(b)
+    return clean(strip_edition(b)) or tidy(b)
 
 
 def normalize_artist(artist):

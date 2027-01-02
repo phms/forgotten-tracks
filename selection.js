@@ -4,12 +4,32 @@
   // Trechos que indicam só outra edição da mesma gravação, não outra música.
   const EDITION_WORDS = /\b(remaster(ed)?|\d{4} remaster|mono|stereo|deluxe|bonus( track)?|single version|album version|radio edit|explicit|clean)\b/;
 
+  // Marca de versão ao vivo, no começo de um trecho entre parênteses ou depois de um traço: "Live", "Ao Vivo",
+  // "Live at Wembley", "Live 1985", "2011 Live", "Versão ao vivo". Títulos como "Live and Let Die", "Live Forever"
+  // e "Long Live" não batem. Versão ao vivo conta como a mesma música.
+  const AFTER_LIVE = 'at|in|from|on(?=\\s+\\S)|versions?|versao|sessions?|recordings?|recorded|performance|take|video|audio|album|bootleg|bonus|show|concert|tour|broadcast|edit|' +
+    'studio|bbc|radio|mtv|acoustic|acustic[oa]|unplugged|remix|medley|em|na|nos|nas|en|au|aus|im|no(?!\\s+(?:more|longer)\\b)';
+  const LIVE_MARK = '(?:(?:(?:\\d{4}|recorded|acoustic|bbc|radio|official|studio)\\s+)*live' +
+    `(?:\\s*$|\\s*[^\\w\\s'&-]|\\s+-|-\\s|\\s+'?\\d|\\s+(?:${AFTER_LIVE})\\b)|[^–—-]*\\b(?:ao vivo|en vivo|en directo|dal vivo)\\b)`;
+  const LIVE_INNER = new RegExp(`^\\s*${LIVE_MARK}`);
+  const LIVE_TAIL = new RegExp(`(?:\\s+[–—-]\\s*|[–—-]\\s+)(${LIVE_MARK}.*)$`);
+  const LIVE_WORDS = /\b(live|ao vivo|en vivo|en directo|dal vivo)\b/g;
+  // Ao vivo que também é outra versão: sai só o "ao vivo", e "(Live Acoustic)" fica igual a "(Acoustic)".
+  const OTHER_VERSION = /\b(acoustic|acustic[oa]|unplugged|remix|rmx|demo|instrumental|karaoke|cover|dub)\b/;
+
+  const stripLive = (m, inner) => (OTHER_VERSION.test(inner) ? m.replace(LIVE_WORDS, ' ') : '');
+
   function stripEdition(s) {
     return s
-      // "(Remastered 2011)", "[Deluxe Edition]"...
-      .replace(/\s*[\(\[]([^\)\]]*)[\)\]]/g, (m, inner) => (EDITION_WORDS.test(inner) ? '' : m))
+      // "(Remastered 2011)", "[Deluxe Edition]", "(Live at Wembley)"...
+      .replace(/\s*[\(\[]([^\)\]]*)[\)\]]/g, (m, inner) => {
+        if (EDITION_WORDS.test(inner)) return '';
+        return LIVE_INNER.test(inner) ? stripLive(m, inner) : m;
+      })
       // "Song - 2011 Remaster", "Song - Radio Edit"
-      .replace(/\s+-\s+(.*)$/, (m, tail) => (EDITION_WORDS.test(tail) ? '' : m));
+      .replace(/\s+-\s+(.*)$/, (m, tail) => (EDITION_WORDS.test(tail) ? '' : m))
+      // "Song - Live", "Song - Ao Vivo"
+      .replace(LIVE_TAIL, stripLive);
   }
 
   const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
