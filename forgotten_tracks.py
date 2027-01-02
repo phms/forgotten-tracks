@@ -181,7 +181,16 @@ EDITION_WORDS = re.compile(
 BRACKETS = re.compile(rf'{S}*[(\[]([^)\]]*)[)\]]')
 TAIL = re.compile(rf'{S}+-{S}+({DOT}*)\Z')
 FEAT = re.compile(rf'{S}*[(\[]?\b(feat|ft|featuring)\b\.?[^)\]]*[)\]]?', re.ASCII)
-NOT_ALNUM = re.compile('[^a-z0-9]+')
+# Letras e números de alfabetos não latinos, iguais a OTHER_LETTERS em selection.js.
+OTHER_LETTERS = (
+    '\u0370-\u0373\u0376\u0377\u037b-\u037d\u037f\u0386\u0388-\u03f5\u03f7-\u0481\u0483-\u0559\u0560-\u0588'
+    '\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7-\u05f2\u0610-\u061a\u0620-\u0669\u066e-\u06d3\u06d5-\u06ff'
+    '\u0710-\u0963\u0966-\u096f\u0971-\u0e3e\u0e40-\u0e4e\u0e50-\u0e59\u0e80-\u10fa\u10fc-\u135f\u1369-\u13ff'
+    '\u1401-\u166c\u166f-\u167f\u1681-\u169a\u16a0-\u16ea\u16ee-\u1cff\u1f00-\u1fbc\u1fc2-\u1fcc\u1fd0-\u1fdb\u1fe0-\u1fec\u1ff2-\u1ffc'
+    '\u2c00-\u2c5f\u2c80-\u2ce4\u2ceb-\u2cf3\u2d00-\u2dff\u2e80-\u2fd5\u3005-\u3007\u3021-\u302f\u3031-\u3035\u3038-\u303c'
+    '\u3041-\u309a\u309d-\u309f\u30a1-\u30fa\u30fc-\u318e\u31a0-\u31bf\u31f0-\u31ff\u3400-\u4dbf\u4e00-\ua48c\ua4d0-\ua4fd\ua500-\ua60c'
+    '\ua610-\ua6ef\ua800-\uab2e\uab70-\ud7ff\uf900-\ufaff\ufb13-\ufd3d\ufd50-\ufdfb\ufe70-\ufefc\uff66-\uffdc\U00020000-\U0003ffff')
+SEPARATORS = re.compile(f'[^a-z0-9{OTHER_LETTERS}]+')
 THE = re.compile('^the ')
 
 
@@ -190,15 +199,19 @@ def without_edition(match):
 
 
 def basic(s):
-    return QUOTES.sub("'", MARKS.sub('', unicodedata.normalize('NFD', s)).lower())
+    return QUOTES.sub("'", MARKS.sub('', unicodedata.normalize('NFD', s)).lower().replace('ς', 'σ'))
 
 
 def clean(s):
-    return THE.sub('', NOT_ALNUM.sub(' ', FEAT.sub('', s).replace('&', ' and '))).strip(' ')
+    main = FEAT.sub('', s)
+    key = THE.sub('', SEPARATORS.sub(' ', main.replace('&', ' and '))).strip(' ')
+    # Nome só com símbolos ("÷", "!!!"): fica como está, senão todos dariam a mesma chave vazia.
+    return key or tidy(main) or tidy(s)
 
 
 def normalize_title(title):
-    return clean(TAIL.sub(without_edition, BRACKETS.sub(without_edition, basic(title)), count=1))
+    b = basic(title)
+    return clean(TAIL.sub(without_edition, BRACKETS.sub(without_edition, b), count=1)) or tidy(b)
 
 
 def normalize_artist(artist):
@@ -210,7 +223,7 @@ def tidy(s):
 
 
 def group_listens(listens):
-    """Une escutas com o mesmo texto normalizado ou o mesmo mbid. Devolve o grupo de cada uma e a chave de cada grafia."""
+    """Une escutas com o mesmo texto normalizado ou o mesmo mbid. Devolve o grupo de cada uma."""
     parent = []
     by_text, by_mbid, keys = {}, {}, {}
 
@@ -233,7 +246,7 @@ def group_listens(listens):
         union(by_text.setdefault(key, i), i)
         if mbid:
             union(by_mbid.setdefault(mbid, i), i)
-    return [find(i) for i in range(len(listens))], keys
+    return [find(i) for i in range(len(listens))]
 
 
 def js_length(s):
@@ -242,7 +255,7 @@ def js_length(s):
 
 def select_forgotten(listens, start_ts, end_ts, limit, max_recent):
     """As músicas mais ouvidas em [start_ts, end_ts] com no máximo max_recent escutas depois de end_ts."""
-    groups, keys = group_listens(listens)
+    groups = group_listens(listens)
     stats = {}
     for (ts, artist, title, _), group in zip(listens, groups):
         s = stats.get(group)
@@ -267,16 +280,7 @@ def select_forgotten(listens, start_ts, end_ts, limit, max_recent):
             'plays': s['plays'], 'recentPlays': s['recent'], 'lastPlayed': s['last'],
             'variants': variants,
         })
-    return tracks, mixed_up(keys)
-
-
-def mixed_up(keys):
-    """Grafias que a normalização confunde: sem letras latinas nem números no artista ou no título, a chave fica vazia."""
-    by_key = {}
-    for (artist, title), key in keys.items():
-        if key.startswith('|') or key.endswith('|'):
-            by_key.setdefault(key, {})[(tidy(artist).casefold(), tidy(title).casefold())] = f'{tidy(artist)} - {tidy(title)}'
-    return [name for names in by_key.values() if len(names) > 1 for name in names.values()]
+    return tracks
 
 
 # ---------- Período (igual a period.js) ----------
@@ -371,11 +375,8 @@ def run(argv):
 
     start_ts, end_ts = period(args.inicio, args.fim, oldest, now)
     # O app também só olha as escutas a partir do início do período.
-    tracks, mixed = select_forgotten([l for l in listens if l[0] >= start_ts], start_ts, end_ts, args.quantidade, args.recentes)
+    tracks = select_forgotten([l for l in listens if l[0] >= start_ts], start_ts, end_ts, args.quantidade, args.recentes)
     print(f'Período: {day(start_ts)} a {day(end_ts)}. Escutas recentes permitidas: {args.recentes}.')
-    if mixed:
-        print(f'Atenção: {number(len(mixed))} músicas com artista ou título em outro alfabeto podem ter sido juntadas por engano, '
-              f'como no app. Exemplos: {"; ".join(mixed[:3])}.')
     if not tracks:
         raise UserError('Nenhuma música do período atende a essas condições. Mude o período ou aumente --recentes.')
 

@@ -101,10 +101,10 @@ check('erros explicados, sem rastro de erro do Python', (dir) => {
   assert.strictEqual(fs.readFileSync(f, 'utf8'), before);
 });
 
-check('avisa quando músicas sem letras latinas ficam com a mesma chave', (dir) => {
+check('músicas em outros alfabetos ficam separadas', (dir) => {
   const extra = [scrobble(local(2015, 5, 1), 'Кино', 'Звезда'), scrobble(local(2015, 5, 2), 'Ария', 'Штиль')];
-  assert.match(list(dir, write(dir, 'a.json', asLists([...extra, ...SAMPLE])), ...PERIOD).stdout, /outro alfabeto/);
-  assert.doesNotMatch(list(dir, write(dir, 'b.json', asLists(SAMPLE)), ...PERIOD).stdout, /outro alfabeto/);
+  const r = list(dir, write(dir, 'a.json', asLists([...extra, ...SAMPLE])), ...PERIOD);
+  assert.deepStrictEqual(r.tracks.map((t) => `${t.title}:${t.plays}`), ['Um:2', 'Штиль:1', 'Звезда:1', 'Dois:1']);
 });
 
 // ---------- mesmas regras do app ----------
@@ -118,10 +118,20 @@ check('normalização idêntica à do app em textos difíceis', (dir) => {
   const r = rng(7);
   const texts = ['', 'AC/DC', 'The The', '!!!', ...TRICKY];
   for (let i = 0; i < 20000; i++) texts.push(Array.from({ length: 1 + Math.floor(r() * 8) }, () => TRICKY[Math.floor(r() * TRICKY.length)]).join(''));
-  const code = 'import sys,json;sys.path.insert(0,sys.argv[1]);import forgotten_tracks as f;print(json.dumps([[f.normalize_artist(x),f.normalize_title(x)] for x in json.load(sys.stdin)]))';
+  // e caracteres sorteados de todo o Unicode, com mais peso para as faixas em que há letras
+  const anyChar = () => { const c = Math.floor(r() * (r() < 0.8 ? 0x3400 : 0x32000)); return c >= 0xd800 && c < 0xe000 ? '-' : String.fromCodePoint(c); };
+  for (let i = 0; i < 20000; i++) texts.push(Array.from({ length: 1 + Math.floor(r() * 5) }, () => (r() < 0.3 ? TRICKY[Math.floor(r() * TRICKY.length)] : anyChar())).join(''));
+  const code = 'import sys,json;sys.path.insert(0,sys.argv[1]);import forgotten_tracks as f;print(json.dumps([None if any(f.unicodedata.category(c)=="Cn" for c in x) else [f.normalize_artist(x),f.normalize_title(x)] for x in json.load(sys.stdin)]))';
   const p = spawnSync(PY, ['-B', '-c', code, ROOT], { input: JSON.stringify(texts), encoding: 'utf8', maxBuffer: 1e9, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
   assert.strictEqual(p.status, 0, p.stderr);
-  JSON.parse(p.stdout).forEach((got, i) => assert.deepStrictEqual(got, [normalizeArtist(texts[i]), normalizeTitle(texts[i])], JSON.stringify(texts[i])));
+  // Caractere que só existe no Unicode mais novo de um dos dois lados não entra na comparação.
+  let compared = 0;
+  JSON.parse(p.stdout).forEach((got, i) => {
+    if (!got || /\p{Cn}/u.test(texts[i])) return;
+    assert.deepStrictEqual(got, [normalizeArtist(texts[i]), normalizeTitle(texts[i])], JSON.stringify(texts[i]));
+    compared += 1;
+  });
+  assert.ok(compared > 30000, `só ${compared} textos comparados`);
 });
 
 check('mesma lista que o app, com históricos inventados', (dir) => {

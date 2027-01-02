@@ -12,24 +12,42 @@
       .replace(/\s+-\s+(.*)$/, (m, tail) => (EDITION_WORDS.test(tail) ? '' : m));
   }
 
+  const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
   function basic(s) {
     return String(s || '')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // tira acentos
-      .toLowerCase()
+      .toLowerCase().replace(/ς/g, 'σ') // o sigma do fim da palavra é a mesma letra
       .replace(/[’`´]/g, "'");
   }
 
+  // Letras e números de alfabetos não latinos (grego, cirílico, árabe, japonês, coreano...), que ficam na chave.
+  // Faixas por extenso, e não \p{L}, para dar o mesmo resultado no forgotten_tracks.py (OTHER_LETTERS).
+  // O que é latino fora de a-z (ø, ß, ² etc.) segue descartado, como sempre: mudar isso muda chaves já guardadas.
+  const OTHER_LETTERS =
+    '\u0370-\u0373\u0376\u0377\u037b-\u037d\u037f\u0386\u0388-\u03f5\u03f7-\u0481\u0483-\u0559\u0560-\u0588' + // grego, cirílico, armênio
+    '\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7-\u05f2\u0610-\u061a\u0620-\u0669\u066e-\u06d3\u06d5-\u06ff' + // hebraico, árabe
+    '\u0710-\u0963\u0966-\u096f\u0971-\u0e3e\u0e40-\u0e4e\u0e50-\u0e59\u0e80-\u10fa\u10fc-\u135f\u1369-\u13ff' + // índicos, tailandês, georgiano, etíope...
+    '\u1401-\u166c\u166f-\u167f\u1681-\u169a\u16a0-\u16ea\u16ee-\u1cff\u1f00-\u1fbc\u1fc2-\u1fcc\u1fd0-\u1fdb\u1fe0-\u1fec\u1ff2-\u1ffc' +
+    '\u2c00-\u2c5f\u2c80-\u2ce4\u2ceb-\u2cf3\u2d00-\u2dff\u2e80-\u2fd5\u3005-\u3007\u3021-\u302f\u3031-\u3035\u3038-\u303c' + // ideogramas, kana
+    '\u3041-\u309a\u309d-\u309f\u30a1-\u30fa\u30fc-\u318e\u31a0-\u31bf\u31f0-\u31ff\u3400-\u4dbf\u4e00-\ua48c\ua4d0-\ua4fd\ua500-\ua60c' +
+    '\ua610-\ua6ef\ua800-\uab2e\uab70-\ud7ff\uf900-\ufaff\ufb13-\ufd3d\ufd50-\ufdfb\ufe70-\ufefc\uff66-\uffdc\u{20000}-\u{3ffff}';
+  const SEPARATORS = new RegExp(`[^a-z0-9${OTHER_LETTERS}]+`, 'gu');
+
   function clean(s) {
-    return s
-      .replace(/\s*[\(\[]?\b(feat|ft|featuring)\b\.?[^\)\]]*[\)\]]?/g, '') // participações
+    const main = s.replace(/\s*[\(\[]?\b(feat|ft|featuring)\b\.?[^\)\]]*[\)\]]?/g, ''); // participações
+    const key = main
       .replace(/&/g, ' and ')
-      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(SEPARATORS, ' ')
       .replace(/^the /, '')
       .trim();
+    // Nome só com símbolos ("÷", "!!!", "★"): fica como está, senão todos dariam a mesma chave vazia.
+    return key || tidy(main) || tidy(s);
   }
 
   function normalizeTitle(title) {
-    return clean(stripEdition(basic(title)));
+    const b = basic(title);
+    return clean(stripEdition(b)) || tidy(b);
   }
   function normalizeArtist(artist) {
     return clean(basic(artist));
@@ -78,7 +96,6 @@
         if (l.ts > s.lastInWindow) s.lastInWindow = l.ts;
         // grafia = artista + título como foram registrados (espaços sobrando não contam;
         // álbum e identificadores do MusicBrainz também não)
-        const tidy = (x) => String(x || '').replace(/\s+/g, ' ').trim();
         const v = `${tidy(l.artist)}\u0000${tidy(l.title)}`;
         s.variants.set(v, (s.variants.get(v) || 0) + 1);
         if (!s.listen.recordingMbid && l.recordingMbid) s.listen = l;

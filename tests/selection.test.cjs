@@ -151,3 +151,46 @@ test('vídeo do YouTube vindo do origin_url', () => {
   const [t] = selectForgotten([{ ...l, ts: START + 10 }, { ts: START + 20, artist: 'A', title: 'T' }], START, END);
   assert.strictEqual(t.youtubeId, 'JKFBiaoFHoY');
 });
+
+test('outros alfabetos: músicas diferentes não se misturam', () => {
+  const different = [
+    ['Кино', 'Звезда'], ['Ария', 'Штиль'], ['Кино', 'Группа крови'], ['久石譲', '夜'], ['久石譲', '朝'], ['久石譲', 'Summer'], ['坂本龍一', 'Summer'],
+    ['B', '夜 (TV size)'], ['B', '朝 (TV size)'], ['B', 'か'], ['B', 'が'], ['방탄소년단', '봄날'], ['방탄소년단', '불타오르네'],
+    ['أم كلثوم', 'إنت عمري'], ['أم كلثوم', 'الأطلال'], ['Χατζιδάκις', 'Μητέρα'], ['ลำไย', 'ผู้สาว'], ['𠮷野', '雨'],
+  ];
+  const keys = different.map((x) => textKey(...x));
+  assert.strictEqual(new Set(keys).size, different.length, keys.join('\n'));
+  const out = selectForgotten(different.map((x, i) => L(1001 + i, ...x)), START, END, { limit: 100 });
+  assert.strictEqual(out.length, different.length);
+});
+
+test('nomes só com símbolos ou letras latinas especiais também se separam', () => {
+  const different = [['Ed', '÷'], ['Ed', '×'], ['Ed', '+'], ['Ed', '÷ ×'], ['!!!', 'Hello'], ['???', 'Hello'], ['Ed', '★'], ['Ed', '🎵'], ['Ed', '🎶'], ['Ed', 'Ø'], ['Ed', 'Æ'], ['Ed', '...']];
+  assert.strictEqual(new Set(different.map((x) => textKey(...x))).size, different.length);
+  assert.ok(different.every((x) => !/^\||\|$/.test(textKey(...x))));
+});
+
+test('outros alfabetos: a mesma música com grafias diferentes continua junta', () => {
+  assert.strictEqual(textKey('КИНО', 'ЗВЕЗДА ПО ИМЕНИ СОЛНЦЕ'), textKey('Кино', 'Звезда по имени Солнце (Remastered 2019)'));
+  assert.strictEqual(textKey('Кино', 'Ёлка!'), textKey('Кино', 'елка'));
+  assert.strictEqual(textKey('ΜΆΝΟΣ', 'ΔΡΌΜΟΣ'), textKey('Μανος', 'Δρομος'));
+  assert.strictEqual(textKey('久石譲', '「夜」 feat. 麻衣'), textKey('久石譲', '夜'));
+  assert.strictEqual(textKey('Ed', '÷ (Deluxe)'), textKey('Ed', ' ÷ '));
+  assert.strictEqual(textKey('B', 'が'.normalize('NFC')), textKey('B', 'が'.normalize('NFD')));
+});
+
+// A chave também é a do cache de vídeos: nome em alfabeto latino tem que continuar com a chave de sempre.
+test('chaves de nomes em alfabeto latino não mudam', () => {
+  const same = {
+    'beatles|let it be': ['The Beatles', 'Let It Be - Remastered 2009'],
+    'r yksopp|eple': ['Røyksopp', 'Eple'],
+    'simon and garfunkel|boxer': ['Simon & Garfunkel', 'The Boxer [Mono]'],
+    'ac dc|t n t': ['AC/DC', 'T.N.T.'],
+    'bjork|joga': ['Björk', 'Jóga'],
+    'sigur ros|hopp polla': ['Sigur Rós', 'Hopp–Pólla ★'],
+    'ke ha|tik tok': ['Ke$ha', 'TiK ToK™'],
+    'mot rhead|stra e 1 2': ['Motørhead', 'Straße ½ 1/2'],
+    'a|x': ['A', 'X ² Ⅳ 🎵'],
+  };
+  for (const [key, x] of Object.entries(same)) assert.strictEqual(textKey(...x), key);
+});
