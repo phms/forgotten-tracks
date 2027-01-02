@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#3c2f7e">
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=15">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -32,8 +32,39 @@
       <button id="lbLogout" class="secondary" hidden>Sair</button>
     </section>
 
+    <section id="googleIdBox">
+      <h2>2. Client ID do Google</h2>
+      <p id="googleIdHint" class="hint">Cada pessoa usa o próprio Client ID, gratuito, com a própria cota do YouTube. Só é preciso para criar a playlist, e fica salvo só neste navegador.</p>
+      <div id="googleIdForm">
+        <label>Seu Client ID
+          <input id="googleClientId" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com">
+        </label>
+        <button id="saveGoogleId">Salvar</button>
+        <button id="cancelGoogleId" class="secondary" hidden>Cancelar</button>
+      </div>
+      <div id="googleIdSaved" hidden>
+        <p>Salvo neste navegador: <strong id="googleIdShort"></strong></p>
+        <button id="changeGoogleId" class="secondary">Trocar</button>
+        <button id="removeGoogleId" class="secondary">Remover</button>
+      </div>
+      <p id="googleIdMsg" class="hint" role="status"></p>
+      <details id="googleIdGuide" class="guide">
+        <summary>Como criar o seu Client ID</summary>
+        <p>São 5 passos no site do Google, uma vez só. Use a conta do Google em que você ouve o YouTube Music.</p>
+        <ol>
+          <li><strong>Projeto:</strong> <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">crie um projeto no Google Cloud</a>, com o nome que quiser. Nos passos seguintes, confira se ele está selecionado no topo da página.</li>
+          <li><strong>API do YouTube:</strong> abra a <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> e clique em <strong>Ativar</strong>.</li>
+          <li><strong>Tela de consentimento:</strong> abra o <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a>, comece a configuração, dê um nome ao app, informe o seu email e escolha o público <strong>Externo</strong>.</li>
+          <li><strong>Usuário de teste:</strong> em <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener">Público-alvo</a>, adicione o seu Gmail em <strong>Usuários de teste</strong>. Sem isso, o Google recusa a sua entrada.</li>
+          <li><strong>Client ID:</strong> em <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clientes</a>, clique em <strong>Criar cliente</strong> e escolha <strong>Aplicativo da Web</strong>. Em <strong>Origens JavaScript autorizadas</strong>, adicione <code id="originText">https://phms.github.io</code>, sem barra no fim. Crie, copie o <strong>ID do cliente</strong> e cole aqui em cima.</li>
+        </ol>
+        <p>A chave secreta que o Google mostra junto não é usada: não cole em lugar nenhum. A origem nova pode levar alguns minutos para valer.</p>
+        <p>Ao entrar, o Google avisa que o app não foi verificado, porque o projeto é seu e está em modo de teste. Nesse modo, ele pede a sua autorização de novo a cada 7 dias.</p>
+      </details>
+    </section>
+
     <section id="periodBox" hidden>
-      <h2>2. Período</h2>
+      <h2>3. Período</h2>
       <p class="hint">Escolha o período a analisar. Entram as músicas mais ouvidas nele que você ouviu no máximo o número de escutas recentes escolhido abaixo, do fim do período até hoje.</p>
       <div class="range-labels">
         <span>De <strong id="startLabel"></strong></span>
@@ -71,7 +102,7 @@
     </section>
 
     <section id="playlistBox" hidden>
-      <h2>3. Playlist no YouTube Music</h2>
+      <h2>4. Playlist no YouTube Music</h2>
       <button id="googleLogin">Entrar com Google</button>
       <p id="ytEstimate" class="hint"></p>
       <button id="createPlaylist" disabled>Criar playlist com estas músicas</button>
@@ -80,25 +111,17 @@
       <div id="result" class="card" hidden></div>
     </section>
 
-    <details id="configBox" hidden>
-      <summary>Configuração (teste local)</summary>
-      <p class="hint">Aparece só quando o config.js do site não tem o Client ID do Google. Fica só neste navegador.</p>
-      <label>Client ID OAuth do Google
-        <input id="googleClientId" autocomplete="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com">
-      </label>
-      <button id="saveConfig">Salvar</button>
-    </details>
-
     <button id="clearAll" class="secondary">Apagar dados deste navegador</button>
     <pre id="log" aria-live="polite"></pre>
   </main>
-  <script src="config.js?v=14"></script>
-  <script src="selection.js?v=14"></script>
-  <script src="listenbrainz.js?v=14"></script>
-  <script src="history.js?v=14"></script>
-  <script src="period.js?v=14"></script>
-  <script src="rangeslider.js?v=14"></script>
-  <script src="playlist.js?v=14"></script>
-  <script src="app.js?v=14"></script>
+  <script src="config.js?v=15"></script>
+  <script src="selection.js?v=15"></script>
+  <script src="listenbrainz.js?v=15"></script>
+  <script src="history.js?v=15"></script>
+  <script src="period.js?v=15"></script>
+  <script src="rangeslider.js?v=15"></script>
+  <script src="playlist.js?v=15"></script>
+  <script src="clientid.js?v=15"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

@@ -8,6 +8,5 @@ window.APP_CONFIG = {
   // não é tratado como segredo e pode ficar no código do app.
   musicbrainzClientSecret: '',
 
-  // Client ID OAuth do Google (público por natureza, protegido pelas origens autorizadas).
-  googleClientId: '187993567113-h0iqsctdflsho7gnv9hj6r1jhsf0sbj1.apps.googleusercontent.com',
+  // O Client ID do Google não fica aqui: cada pessoa cola o seu na página (ver README).
 };

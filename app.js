@@ -1,5 +1,6 @@
 // Forgotten Tracks: músicas mais ouvidas num período e não ouvidas desde então -> playlist no YouTube Music.
-// Roda 100% no navegador. A configuração pública vem de config.js; nada vai para servidor próprio.
+// Roda 100% no navegador. A configuração pública vem de config.js e o Client ID do Google,
+// de cada pessoa, fica no localStorage; nada vai para servidor próprio.
 // A lógica de seleção está em selection.js e a leitura do histórico em listenbrainz.js (com testes em tests/).
 
 const MB_AUTHORIZE = 'https://musicbrainz.org/oauth2/authorize';
@@ -95,7 +96,7 @@ function loadLocalConfig() {
   try { return JSON.parse(localStorage.getItem(CONFIG_KEY)) || {}; } catch { return {}; }
 }
 function googleClientId() {
-  return BUILT_IN.googleClientId || loadLocalConfig().googleClientId || '';
+  return loadLocalConfig().googleClientId || '';
 }
 function hasMusicBrainzLogin() {
   return !!BUILT_IN.musicbrainzClientId;
@@ -465,9 +466,9 @@ function spellingsBox(t) {
 function getTokenClient() {
   const clientId = googleClientId();
   if (!clientId) {
-    $('configBox').hidden = false;
-    $('configBox').open = true;
-    throw new Error('Falta o Client ID do Google (config.js ou Configuração).');
+    $('googleIdGuide').open = true;
+    $('googleIdBox').scrollIntoView({ behavior: 'smooth' });
+    throw new Error('Falta o seu Client ID do Google. Siga o guia do passo 2, cole o ID e tente de novo.');
   }
   if (!window.google?.accounts?.oauth2) throw new Error('A biblioteca de login do Google ainda não carregou. Tente de novo.');
   if (!state.tokenClient) {
@@ -484,6 +485,36 @@ function getTokenClient() {
     });
   }
   return state.tokenClient;
+}
+
+// O token vale para o projeto do Client ID com que foi pedido: trocar o ID desconecta do Google.
+function setGoogleClientId(id) {
+  if (id) localStorage.setItem(CONFIG_KEY, JSON.stringify({ googleClientId: id }));
+  else localStorage.removeItem(CONFIG_KEY);
+  state.tokenClient = null;
+  state.accessToken = null;
+  showGoogleId();
+  updateUi();
+}
+
+function showGoogleId({ editing = false } = {}) {
+  const id = googleClientId();
+  const form = editing || !id;
+  $('googleIdForm').hidden = !form;
+  $('googleIdSaved').hidden = form;
+  $('cancelGoogleId').hidden = !(editing && id);
+  $('googleClientId').value = '';
+  $('googleIdShort').textContent = id ? ForgottenClientId.short(id) : '';
+  $('googleIdMsg').textContent = '';
+  if (editing) $('googleClientId').focus();
+}
+
+function saveGoogleId() {
+  try {
+    setGoogleClientId(ForgottenClientId.parse($('googleClientId').value));
+    $('googleIdGuide').open = false;
+    $('googleIdMsg').textContent = 'Client ID salvo. Agora dá para entrar com o Google e criar a playlist.';
+  } catch (e) { $('googleIdMsg').textContent = e.message; }
 }
 
 async function yt(path, { method = 'GET', params = {}, body } = {}) {
@@ -562,7 +593,7 @@ function updateEstimate() {
   lines.push(`Custo estimado no YouTube: ${e.units.toLocaleString('pt-BR')} de ${e.dailyUnits.toLocaleString('pt-BR')} unidades por dia e ` +
     `${e.searches} de ${e.dailySearches} buscas por dia` +
     (tracks.length - e.searches ? ` (${tracks.length - e.searches} ${tracks.length - e.searches === 1 ? 'vídeo já conhecido não precisa' : 'vídeos já conhecidos não precisam'} de busca). ` : '. ') +
-    'A cota é do projeto no Google e zera à meia-noite no horário do Pacífico.');
+    'A cota é do seu projeto no Google e zera à meia-noite no horário do Pacífico.');
   if (e.units > e.dailyUnits || e.searches > e.dailySearches) lines.push('Passa da cota de um dia: o que entrar fica na playlist e você continua no dia seguinte.');
   $('ytEstimate').textContent = lines.join(' ');
 }
@@ -648,7 +679,6 @@ function clearAll() {
   localStorage.removeItem(CONFIG_KEY);
   localStorage.removeItem(USER_KEY);
   sessionStorage.removeItem(PKCE_KEY);
-  $('googleClientId').value = '';
   if (state.accessToken && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.accessToken, () => {});
   state.accessToken = null;
   state.tokenClient = null;
@@ -659,18 +689,21 @@ function clearAll() {
   localStorage.removeItem(PENDING_KEY);
   videoCache._m = null;
   resetAnalysis();
+  showGoogleId();
   updateUi();
   log('Dados e histórico guardado apagados deste navegador, e acesso ao Google revogado.');
 }
 
 async function init() {
-  $('googleClientId').value = loadLocalConfig().googleClientId || '';
-  if (!BUILT_IN.googleClientId) $('configBox').hidden = false;
-
-  $('saveConfig').addEventListener('click', () => {
-    localStorage.setItem(CONFIG_KEY, JSON.stringify({ googleClientId: $('googleClientId').value.trim() }));
-    state.tokenClient = null;
-    log('Configuração salva neste navegador.');
+  $('originText').textContent = location.origin;
+  showGoogleId();
+  $('saveGoogleId').addEventListener('click', saveGoogleId);
+  $('googleClientId').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveGoogleId(); });
+  $('changeGoogleId').addEventListener('click', () => showGoogleId({ editing: true }));
+  $('cancelGoogleId').addEventListener('click', () => showGoogleId());
+  $('removeGoogleId').addEventListener('click', () => {
+    setGoogleClientId('');
+    $('googleIdMsg').textContent = 'Client ID removido deste navegador.';
   });
   $('clearAll').addEventListener('click', clearAll);
   $('mbLogin').addEventListener('click', guard(startMusicBrainzLogin));

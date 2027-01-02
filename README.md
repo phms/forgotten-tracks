@@ -6,7 +6,7 @@ Um app web que roda **só no navegador**. Você entra com a sua conta do ListenB
 
 Endereço (GitHub Pages): https://phms.github.io/forgotten-tracks/
 
-Não há servidor nem banco de dados. Tudo fica no navegador de quem usa: no `localStorage`, o nome da conta do ListenBrainz, os vídeos do YouTube já achados e a playlist que parou no meio, se houver; no IndexedDB, o histórico lido, separado por conta. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
+Não há servidor nem banco de dados. Tudo fica no navegador de quem usa: no `localStorage`, o nome da conta do ListenBrainz, o seu Client ID do Google, os vídeos do YouTube já achados e a playlist que parou no meio, se houver; no IndexedDB, o histórico lido, separado por conta. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
 
 ## Como funciona
 
@@ -31,18 +31,31 @@ Pela documentação atual do Google (mudança de 1º/6/2026), são dois limites 
 Uma playlist de 50 músicas gasta cerca de 2.550 unidades e até 50 buscas: dá para **2 por dia** quando todas precisam de busca, e até 3 quando os vídeos já são conhecidos. A tela mostra o custo estimado antes de criar. Se a cota acabar no meio, o que entrou fica na playlist, a tela diz quantas faltam e o botão vira **Continuar a playlist**: no dia seguinte ele adiciona só as que faltam, na mesma playlist, sem repetir as que já estão lá. Para desistir dela e criar outra, use **Esquecer a playlist que parou**: ela continua no YouTube com o que já entrou.
 
 ## Testes
-A seleção, a leitura paginada, o histórico guardado, os limites de mês e a montagem da playlist têm testes com dados de exemplo (Node 18 ou mais novo):
+A seleção, a leitura paginada, o histórico guardado, os limites de mês, a montagem da playlist e a conferência do Client ID têm testes com dados de exemplo (Node 18 ou mais novo):
 ```bash
 TZ=America/Sao_Paulo node --test tests/*.test.cjs
 ```
 
 A página tem uma Content-Security-Policy que só permite scripts do próprio site e do login do Google, e só conversa com o ListenBrainz, o MusicBrainz e as APIs do Google.
 
-## Configuração (uma vez, feita pelo dono do app)
+## Client ID do Google (cada pessoa usa o seu)
+O site não traz nenhum Client ID do Google. Quem quiser criar playlists cria o próprio, gratuito, e cola no passo 2 da página. Ele fica só no `localStorage` daquele navegador; em outro navegador ou no celular, é preciso colar de novo. Os botões **Trocar** e **Remover** mudam ou apagam o ID salvo. Sem ele, dá para analisar o histórico, mas não criar a playlist.
 
-Tudo vai em `config.js`. Nenhum desses valores é segredo.
+O guia também está na página, em **Como criar o seu Client ID**:
+1. **Projeto:** [crie um projeto](https://console.cloud.google.com/projectcreate) no Google Cloud (ou use um existente).
+2. **API do YouTube:** ative a [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com).
+3. **Tela de consentimento:** no [Google Auth Platform](https://console.cloud.google.com/auth/overview), comece a configuração, preencha o nome e o email e escolha o público **Externo**.
+4. **Usuário de teste:** em [Público-alvo](https://console.cloud.google.com/auth/audience), adicione o próprio Gmail em **Usuários de teste**.
+5. **Client ID:** em [Clientes](https://console.cloud.google.com/auth/clients), crie um cliente do tipo **Aplicativo da Web** com a **origem JavaScript autorizada** `https://phms.github.io` (e `http://localhost:8000` para testar local). Copie o **ID do cliente** (`....apps.googleusercontent.com`) e cole na página.
+
+A chave secreta (*client secret*) que o Google mostra junto não é usada no fluxo do navegador. Em modo de teste, só os usuários de teste conseguem entrar, o Google avisa que o app não foi verificado e cada autorização vence em 7 dias.
+
+A cota diária é do projeto de cada pessoa. Veja os custos em [Cota da YouTube Data API](#cota-da-youtube-data-api).
+
+## Configuração do site (uma vez, feita pelo dono do app)
 
 ### 1. App OAuth do MusicBrainz (opcional, para o botão "Entrar com MusicBrainz")
+Os dois valores vão em `config.js`. Nenhum deles é segredo.
 1. Entre em https://musicbrainz.org/account/applications e registre um app novo.
 2. Tipo: aplicação pública (web app que roda no navegador).
 3. **Callback URI:** `https://phms.github.io/forgotten-tracks/` (e `http://localhost:8000/` se quiser testar local).
@@ -50,27 +63,18 @@ Tudo vai em `config.js`. Nenhum desses valores é segredo.
 
 Sem isso, o app funciona do mesmo jeito pedindo o nome de usuário do ListenBrainz.
 
-### 2. Client ID OAuth do Google
-1. No [Google Cloud Console](https://console.cloud.google.com/), crie um projeto (ou use um existente).
-2. **APIs e serviços → Biblioteca**: ative a **YouTube Data API v3**.
-3. **Tela de consentimento OAuth** (Google Auth Platform): tipo **Externo**, preencha o básico e, em **Público / Usuários de teste**, adicione os Gmails de quem vai usar. Em modo de teste, só esses usuários conseguem entrar (até 100).
-4. **Credenciais → Criar credenciais → ID do cliente OAuth**, tipo **Aplicativo da Web**.
-5. Em **Origens JavaScript autorizadas**, adicione `https://phms.github.io` (e `http://localhost:8000` se quiser testar local).
-6. Copie o **Client ID** (`....apps.googleusercontent.com`) para `googleClientId`. Não há *client secret* no fluxo do navegador.
-
-A cota diária é do projeto do Google, dividida entre todos que usam o app. Veja os custos em [Cota da YouTube Data API](#cota-da-youtube-data-api).
-
-### 3. GitHub Pages
+### 2. GitHub Pages
 1. O repositório precisa ser público no plano gratuito do GitHub.
 2. **Settings → Pages → Build and deployment**: *Deploy from a branch*, branch `main`, pasta `/ (root)`, **Save**.
 3. Em um ou dois minutos o app fica em https://phms.github.io/forgotten-tracks/. Cada commit na `main` publica de novo.
 
 ## Uso
 1. **Entrar com MusicBrainz** (ou digite o usuário do ListenBrainz).
-2. Arraste as alças da barra, ou escolha o mês e o ano nas listas, e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
-3. Ajuste a quantidade e as escutas recentes permitidas, se quiser, confira a lista, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
+2. Cole o seu Client ID do Google (só na primeira vez em cada navegador).
+3. Arraste as alças da barra, ou escolha o mês e o ano nas listas, e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
+4. Ajuste a quantidade e as escutas recentes permitidas, se quiser, confira a lista, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
 
-**Apagar dados deste navegador** limpa o usuário, a configuração local, todo o histórico guardado, os vídeos já achados e a playlist que parou no meio, e revoga o token do Google. As playlists já criadas continuam no YouTube.
+**Apagar dados deste navegador** limpa o usuário, o Client ID do Google, todo o histórico guardado, os vídeos já achados e a playlist que parou no meio, e revoga o token do Google. As playlists já criadas continuam no YouTube.
 
 ## Modo demonstração
 Abra https://phms.github.io/forgotten-tracks/?demo para testar a página com um histórico inventado, sem chamar o ListenBrainz.

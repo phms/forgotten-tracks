@@ -51,4 +51,5 @@ Invariants that span files:
 - The CSP in `index.html` allows only same-origin scripts and styles plus Google login, with no inline scripts or styles. A new external host must be added to it.
 - Text from ListenBrainz is untrusted: insert it with `textContent`, never as HTML.
 - Everything in `config.js` is public by design, including `musicbrainzClientSecret` (MusicBrainz does not treat it as secret for public apps).
+- **No Google Client ID in the repository.** Each user creates their own and pastes it in the page (step 2, `#googleIdBox`); `clientid.js` validates it and it lives only in `localStorage` (`lb-ytmusic-config`). Do not add a built-in fallback, and never commit or log a real ID. The page guide and the README list the same steps: keep them in sync.
 - New browser storage must also be cleared in `clearAll()` ("Apagar dados deste navegador").
