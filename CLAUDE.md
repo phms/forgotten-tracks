@@ -1,0 +1,54 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Forgotten Tracks: a browser-only static web app. It reads a user's ListenBrainz history, picks the tracks they played most in a chosen period and rarely or never since, and creates a private YouTube Music playlist with them. Plain HTML/CSS/JS: no build step, dependencies, `package.json`, linter or backend. `README.md` (pt-BR) describes the behaviour in detail; update it when behaviour changes. UI text is pt-BR.
+
+## Commands
+
+```bash
+# All tests (Node 18+). TZ matters: months are computed in the local time zone.
+TZ=America/Sao_Paulo node --test tests/*.test.cjs
+
+# One file / one test by name
+TZ=America/Sao_Paulo node --test tests/selection.test.cjs
+TZ=America/Sao_Paulo node --test --test-name-pattern="grafias" tests/selection.test.cjs
+
+# Run locally (file:// breaks the logins; port 8000 is the one the README sets up for OAuth)
+python3 -m http.server 8000
+```
+
+To check the page without calling ListenBrainz, open `http://localhost:8000/?demo`. Add `&falha` to make the first read fail halfway (tests "Continuar a leitura") or `&importa` to simulate extra old listens from the second analysis on (tests the notice and "Reler tudo"). Only ListenBrainz is faked: signing in to Google in demo mode uses the real YouTube API and quota. Demo also saves a `demo` user in `localStorage` when none is set, so click "Sair" before testing with a real account on the same origin.
+
+## Deploy
+
+GitHub Pages serves the root of `main`, so **every push to `main` publishes to production**.
+
+Scripts and the stylesheet are loaded with `?v=N` in `index.html`. When changing any JS or CSS file, bump N on all of them, or returning visitors may run a stale or mixed set of files.
+
+## Architecture
+
+Classic scripts, not ES modules. Every file except `config.js` and `app.js` is an IIFE that attaches its API to `window`; those with tests also export through `module.exports`. Load order in `index.html` matters, and a new file needs a `<script>` tag there.
+
+- `history.js` and `playlist.js` read `root.ForgottenSelection` as a global, so their tests must `require('../selection.js')` first.
+- `app.js` is the only file that wires things together: DOM, `state`, OAuth, `localStorage`, the YouTube calls (`ytOps`) and the demo client. It has no tests; the other modules take their dependencies as arguments (`fetchImpl`, `sleep`, `store`, `client`, `yt`) so they can be tested with fakes. Keep new logic in those modules.
+
+Flow of an analysis: `app.js` `analyze()` → `ensureHistory` (`history.js`) fetches only the missing stretches through the `listenbrainz.js` client → `selectForgotten` (`selection.js`) → `buildPlaylist` (`playlist.js`). Changing the track count or allowed recent plays only reruns the selection on `state.listens`.
+
+Invariants that span files:
+
+- **The cache is one contiguous, fully read range** `[fromTs, toTs)` per user. `listensBetween` pages from newest to oldest and passes `onPage(listens, coveredFromTs)`, guaranteeing that everything in `[coveredFromTs, toTs)` was delivered; `ensureHistory` relies on this to save interrupted reads safely. Newer listens are merged only once their read completes. The demo client in `app.js` must honour the same contract.
+- **Cached listens are in the compact format** produced by `fromListenBrainz` in `selection.js`, and IndexedDB has no migration. Adding a field there leaves already cached listens without it until the user rereads everything.
+- **A count mismatch never triggers an automatic reread.** `countDiff` only shows a notice, because during a ListenBrainz import the whole history would be reread on every analysis.
+- **`textKey` is also the key of the saved video cache** (`lb-ytmusic-videos`), so changing the normalization orphans the videos already found and spends search quota again.
+- **YouTube quota drives the playlist code.** Searches are limited to 100 a day, so the video comes from the listen's `origin_url`, then the video cache, then `search.list`. When quota runs out, the remaining tracks are saved (`lb-ytmusic-pending`) and resumed in the same playlist without duplicates.
+- **Timestamps are in seconds**, and the period's `endTs` is inclusive, while `max_ts` and the cache's `toTs` are exclusive.
+
+## Constraints
+
+- The CSP in `index.html` allows only same-origin scripts and styles plus Google login, with no inline scripts or styles. A new external host must be added to it.
+- Text from ListenBrainz is untrusted: insert it with `textContent`, never as HTML.
+- Everything in `config.js` is public by design, including `musicbrainzClientSecret` (MusicBrainz does not treat it as secret for public apps).
+- New browser storage must also be cleared in `clearAll()` ("Apagar dados deste navegador").
