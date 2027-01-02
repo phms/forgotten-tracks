@@ -6,12 +6,12 @@ Um app web que roda **só no navegador**. Você entra com a sua conta do ListenB
 
 Endereço (GitHub Pages): https://phms.github.io/forgotten-tracks/
 
-Não há servidor nem banco de dados. O nome da conta do ListenBrainz fica no `localStorage` e o histórico lido fica no IndexedDB do navegador de quem usa, separado por conta. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
+Não há servidor nem banco de dados. Tudo fica no navegador de quem usa: no `localStorage`, o nome da conta do ListenBrainz, os vídeos do YouTube já achados e a playlist que parou no meio, se houver; no IndexedDB, o histórico lido, separado por conta. O acesso ao Google é um token temporário que vive na aba aberta (cerca de 1 hora).
 
 ## Como funciona
 
 1. **Conta:** as escutas no ListenBrainz são públicas, então basta o nome da conta. O botão **Entrar com MusicBrainz** (OAuth2 com PKCE, escopo `profile`) só serve para descobrir esse nome sem digitar; sem ele, o app pede o usuário.
-2. **Período (`period.js`, `rangeslider.js`):** uma barra com duas alças, início e fim, anda de mês em mês, do mês da primeira escuta até o mês atual. Tocar na trilha move a alça mais próxima; as alças não se cruzam e podem ficar no mesmo mês; no teclado, setas andam um mês e PageUp/PageDown um ano. Abaixo da barra, listas de mês e ano para o início e o fim fazem o mesmo e acompanham a barra nos dois sentidos; um mês fora do histórico vai para o mais próximo, e se o início passar do fim o outro lado acompanha. O início é o primeiro dia do mês escolhido (00:00) e o fim é o último dia do mês (23:59:59), ou agora se for o mês atual, sempre no fuso do navegador. A barra é feita com Pointer Events (sem dois `<input type=range>` sobrepostos, que não respondiam bem ao toque no Firefox para Android), com área de toque de 44 px em cada alça. A primeira escuta vem do campo `oldest_listen_ts` de `GET /1/user/{usuário}/listens`; se ele não vier, o app pede `min_ts=0&count=1`.
+2. **Período (`period.js`, `rangeslider.js`):** uma barra com duas alças, início e fim, anda de mês em mês, do mês da primeira escuta até o mês atual. Tocar na trilha move a alça mais próxima; as alças não se cruzam e podem ficar no mesmo mês; no teclado, setas andam um mês e PageUp/PageDown um ano. Abaixo da barra, listas de mês e ano para o início e o fim fazem o mesmo e acompanham a barra nos dois sentidos; um mês fora do histórico vai para o mais próximo, e se o início passar do fim o outro lado acompanha. O início é o primeiro dia do mês escolhido (00:00) e o fim é o último dia do mês (23:59:59), ou agora se for o mês atual, sempre no fuso do navegador. Ao abrir, o período vai da primeira escuta até 12 meses atrás (ou até o meio do histórico, se ele tiver menos de 14 meses). A barra é feita com Pointer Events (sem dois `<input type=range>` sobrepostos, que não respondiam bem ao toque no Firefox para Android), com área de toque de 44 px em cada alça. A primeira escuta vem do campo `oldest_listen_ts` de `GET /1/user/{usuário}/listens`; se ele não vier, o app pede `min_ts=0&count=1`.
 3. **Leitura do histórico (`listenbrainz.js`):** lê `GET /1/user/{usuário}/listens?max_ts=…&count=1000` do presente até o início do período, 1000 escutas por chamada, no máximo uma chamada por segundo (pedido da API), esperando quando recebe 429 ou quando `X-RateLimit-Remaining` acaba. A tela mostra quantas escutas já leu e até que data. Um histórico de 100 mil escutas leva perto de 2 minutos na primeira vez.
 4. **Histórico guardado (`history.js`):** o que foi lido fica no IndexedDB do navegador, por conta do ListenBrainz, como um trecho contínuo de escutas lido por completo. Nas visitas seguintes o app só chama a API para:
    - as escutas novas desde a última visita;
@@ -28,10 +28,10 @@ Pela documentação atual do Google (mudança de 1º/6/2026), são dois limites 
 - **Unidades:** 10.000 por dia. Criar a playlist custa 50, cada música adicionada 50 e listar os itens de uma playlist 1 por página de 50.
 - **Buscas (`search.list`):** limite próprio de 100 por dia.
 
-Uma playlist de 50 músicas gasta cerca de 2.550 unidades e até 50 buscas: dá para **2 por dia** quando todas precisam de busca, e até 3 quando os vídeos já são conhecidos. A tela mostra o custo estimado antes de criar. Se a cota acabar no meio, o que entrou fica na playlist, a tela diz quantas faltam e o botão vira **Continuar a playlist**: no dia seguinte ele adiciona só as que faltam, na mesma playlist, sem repetir as que já estão lá.
+Uma playlist de 50 músicas gasta cerca de 2.550 unidades e até 50 buscas: dá para **2 por dia** quando todas precisam de busca, e até 3 quando os vídeos já são conhecidos. A tela mostra o custo estimado antes de criar. Se a cota acabar no meio, o que entrou fica na playlist, a tela diz quantas faltam e o botão vira **Continuar a playlist**: no dia seguinte ele adiciona só as que faltam, na mesma playlist, sem repetir as que já estão lá. Para desistir dela e criar outra, use **Esquecer a playlist que parou**: ela continua no YouTube com o que já entrou.
 
 ## Testes
-A seleção, a leitura paginada, o histórico guardado e os limites de mês têm testes com dados de exemplo (Node 18 ou mais novo):
+A seleção, a leitura paginada, o histórico guardado, os limites de mês e a montagem da playlist têm testes com dados de exemplo (Node 18 ou mais novo):
 ```bash
 TZ=America/Sao_Paulo node --test tests/*.test.cjs
 ```
@@ -58,7 +58,7 @@ Sem isso, o app funciona do mesmo jeito pedindo o nome de usuário do ListenBrai
 5. Em **Origens JavaScript autorizadas**, adicione `https://phms.github.io` (e `http://localhost:8000` se quiser testar local).
 6. Copie o **Client ID** (`....apps.googleusercontent.com`) para `googleClientId`. Não há *client secret* no fluxo do navegador.
 
-A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist criada aqui gasta cerca de 200 (busca 100 + playlist 50 + item 50).
+A cota diária é do projeto do Google, dividida entre todos que usam o app. Veja os custos em [Cota da YouTube Data API](#cota-da-youtube-data-api).
 
 ### 3. GitHub Pages
 1. O repositório precisa ser público no plano gratuito do GitHub.
@@ -70,11 +70,13 @@ A cota diária padrão da YouTube Data API é de 10.000 unidades. Cada playlist 
 2. Arraste as alças da barra, ou escolha o mês e o ano nas listas, e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
 3. Ajuste a quantidade e as escutas recentes permitidas, se quiser, confira a lista, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
 
-**Apagar dados deste navegador** limpa o usuário, a configuração local e todo o histórico guardado, e revoga o token do Google.
+**Apagar dados deste navegador** limpa o usuário, a configuração local, todo o histórico guardado, os vídeos já achados e a playlist que parou no meio, e revoga o token do Google. As playlists já criadas continuam no YouTube.
 
 ## Modo demonstração
 Abra https://phms.github.io/forgotten-tracks/?demo para testar a página com um histórico inventado, sem chamar o ListenBrainz.
-Acrescente `&falha` para a primeira leitura cair no meio (testa o **Continuar a leitura**) e `&importa` para simular escutas antigas a mais (testa o aviso e o **Reler tudo**).
+Acrescente `&falha` para a primeira leitura cair no meio (testa o **Continuar a leitura**) e `&importa` para simular escutas antigas a mais (testa o aviso e o **Reler tudo**), a partir da segunda análise.
+
+Só o ListenBrainz é simulado: se você entrar com o Google e criar a playlist, ela é criada de verdade e gasta cota. A demonstração também deixa o usuário `demo` salvo no navegador, se não houver outro; clique em **Sair** antes de usar a sua conta.
 
 ## Rodar na sua máquina
 ```bash
