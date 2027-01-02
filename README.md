@@ -8,7 +8,7 @@ Quem tem o histórico do Last.fm em arquivo pode dispensar o ListenBrainz: um sc
 
 Endereço (GitHub Pages): https://phms.github.io/forgotten-tracks/
 
-Não há servidor nem banco de dados. Tudo fica no navegador de quem usa: no `localStorage`, o nome da conta do ListenBrainz, o seu Client ID do Google, os vídeos do YouTube já achados e a playlist que parou no meio, se houver; no IndexedDB, o histórico lido, separado por conta. Uma lista aberta de um arquivo fica só na aba. O acesso ao Google é um token temporário que também vive na aba (cerca de 1 hora). Uma Content-Security-Policy só permite scripts do próprio site e do login do Google, e a página só conversa com o ListenBrainz, o MusicBrainz e as APIs do Google.
+Não há servidor nem banco de dados. Tudo fica no navegador de quem usa: no `localStorage`, o nome da conta do ListenBrainz, o seu Client ID do Google, os vídeos do YouTube já conferidos ou escolhidos, a situação de cada música nas playlists e a playlist que parou no meio, se houver; no IndexedDB, o histórico lido, separado por conta. Uma lista aberta de um arquivo fica só na aba. O acesso ao Google é um token temporário que também vive na aba (cerca de 1 hora). Uma Content-Security-Policy só permite scripts do próprio site e do login do Google, e a página só conversa com o ListenBrainz, o MusicBrainz e as APIs do Google.
 
 ## Como funciona
 
@@ -34,20 +34,38 @@ Não há servidor nem banco de dados. Tudo fica no navegador de quem usa: no `lo
    - **Só símbolos:** nomes como "÷" e "!!!" são comparados como estão.
 
    A lista mostra a grafia mais usada no período. Quando uma música junta mais de uma, um ícone discreto na linha abre todas, com quantas escutas cada uma teve. Conta como grafia diferente só o artista ou o título como foram registrados: espaços sobrando, álbum e identificador do MusicBrainz não contam.
-7. **Playlist (`playlist.js`):** cria uma playlist privada "Forgotten Tracks: (início) a (fim)" e adiciona as músicas. O vídeo de cada música vem, nesta ordem: do endereço do YouTube que a própria escuta traz no ListenBrainz (`additional_info.origin_url`, quando foi ouvida no YouTube ou YouTube Music); dos vídeos já achados antes, guardados no navegador; e só então de uma busca (`search.list`). A busca usa a grafia mais usada no período: se ela for a ao vivo, a busca é pela versão ao vivo, mas um vídeo já guardado para a música, de estúdio ou ao vivo, vale para as duas. Músicas não encontradas são listadas na tela.
+7. **Playlist (`playlist.js`):** cria uma playlist privada "Forgotten Tracks: (início) a (fim)" e adiciona as músicas, ou adiciona numa playlist sua que já existe.
+   - **Onde adicionar:** escreva no campo o nome exato de uma playlist da sua conta, ou deixe vazio para criar uma nova. Se não houver nenhuma com esse nome, o app avisa, sugere as parecidas e não altera nada. Se houver mais de uma, você diz qual. O que já está na playlist não entra de novo.
+   - **De onde vem o vídeo:** do endereço do YouTube que a própria escuta traz no ListenBrainz (`additional_info.origin_url`); dos vídeos já conferidos antes, guardados no navegador; e só então de uma busca (`search.list`), pela grafia mais usada no período. Todos passam pela [conferência](#conferência-dos-vídeos).
+   - **Situação de cada música:** na lista, cada música mostra se está na playlist, se falta adicionar, se espera a sua escolha, se não foi achada ou se parece ter outro vídeo no lugar. Um resumo no topo dá os totais. Isso fica guardado no navegador e aparece de novo quando a mesma lista é aberta ou o mesmo período é analisado.
    - **Falhas passageiras:** quando o YouTube recebe alterações muito seguidas na mesma playlist, às vezes responde 409 ("The operation was aborted"), e a mesma chamada passa segundos depois. O app deixa pelo menos 1 segundo entre uma alteração e outra e, em erros passageiros (409, 429, 5xx ou falta de resposta), tenta de novo até 5 vezes, com esperas de 3, 6, 12, 25 e 45 segundos. Antes de repetir, confere se a música já entrou, para não pôr duas vezes.
    - **Progresso guardado:** o que falta é salvo no navegador a cada música. Se a cota acabar, a internet cair, o login do Google vencer, o YouTube recusar ou a página for fechada, o botão **Continuar a playlist** segue na mesma playlist, sem repetir as que já estão lá e sem precisar abrir a lista ou refazer a análise.
    - **Playlist já começada:** antes de criar, o app procura na sua conta uma playlist com o mesmo nome e com a assinatura dele na descrição ("Criada pelo Forgotten Tracks."). Se achar, mostra quando foi criada, quantas músicas tem e quantas são da lista atual, e você escolhe entre **Continuar nesta** e **Criar outra playlist**.
 
+### Conferência dos vídeos
+O primeiro resultado de uma busca nem sempre é a música certa. Por isso cada busca traz até 50 resultados (custa o mesmo que trazer um), e o app compara o título, o canal e a duração de cada um com o artista, o título e a versão que você ouviu (`matcher.js`, `videos.js`):
+
+| Resultado | Quando |
+|---|---|
+| **Entra sozinho** | O artista é o do canal ("Artista - Topic" ou oficial) ou aparece no título do vídeo, o título é o mesmo e a versão também. Diferenças de acento, pontuação, "remaster", "official video" e afins não contam. Se só o subtítulo difere, entra se for do canal do artista e não houver outra parecida nos resultados. |
+| **Você escolhe** | Outra versão (ao vivo, acústica, remix, demo...), subtítulo diferente, título parecido mas não igual, mais de uma música no vídeo, artista que não aparece com clareza, "cover" no título, duração estranha (menos de 45 s ou mais de 20 min) ou nome genérico ("Intro", "Allegro"). Se nada parecido aparecer, até 3 músicas do próprio artista, porque a música pode ter outro nome lá. |
+| **Recusado** | Outro título, outro artista, cover feito por outra pessoa, karaokê, aula, álbum inteiro ou outra parte ("Part II"). |
+
+Na dúvida, a música não entra: a lista mostra as opções, com link para ouvir e o motivo, e **Usar este** guarda a sua escolha. Depois o botão principal adiciona as que faltam. Os vídeos guardados por versões antigas, sem conferência, são conferidos em lotes de 50 (1 unidade por lote) antes de serem usados.
+
+**Conferir a playlist** lê a playlist pronta e a compara com a lista. Funciona com a playlist desta lista ou com qualquer outra da sua conta, mesmo feita fora do app, pelo nome no campo. Roda sozinha quando uma playlist termina. Ela mostra as certas, as duvidosas para você confirmar, as que parecem ter o vídeo errado e as que faltam. Só lê: a troca acontece quando você clica em **Trocar os marcados**, e primeiro entra a música certa, depois sai o vídeo errado. Se a certa não for achada ou ficar em dúvida, nada é removido.
+
+A conferência lê o que o YouTube informa (título, canal e duração), não o som: um vídeo com o título certo e o áudio errado passa.
+
 ### Cota da YouTube Data API
 Pela documentação atual do Google (mudança de 1º/6/2026), são dois limites por projeto, que zeram à meia-noite do Pacífico:
-- **Unidades:** 10.000 por dia. Criar a playlist custa 50, cada música adicionada 50 e listar playlists ou os itens de uma 1 por página de 50.
+- **Unidades:** 10.000 por dia. Criar a playlist custa 50, cada música adicionada ou removida 50; listar playlists, os itens de uma ou os dados de vídeos, 1 por página de 50.
 - **Buscas (`search.list`):** limite próprio de 100 por dia.
 
-Uma playlist de 50 músicas gasta cerca de 2.550 unidades e até 50 buscas: dá para **2 por dia** quando todas precisam de busca, e até 3 quando os vídeos já são conhecidos. Uma de 100 gasta cerca de 5.050 unidades e pode usar sozinha todas as buscas do dia. A tela mostra o custo estimado antes de criar. Se a cota acabar no meio, o que entrou fica na playlist, a tela diz quantas faltam e, no dia seguinte, **Continuar a playlist** adiciona só essas. Para desistir dela e criar outra, use **Esquecer a playlist que parou**: ela continua no YouTube com o que já entrou.
+Uma playlist de 50 músicas gasta cerca de 2.600 unidades e até 50 buscas: dá para **2 por dia** quando todas precisam de busca, e até 3 quando os vídeos já são conhecidos. Uma de 100 gasta cerca de 5.150 unidades e pode usar sozinha todas as buscas do dia. A tela mostra o custo estimado antes de criar. Se a cota acabar no meio, o que entrou fica na playlist, a tela diz quantas faltam e, no dia seguinte, **Continuar a playlist** adiciona só essas. Para desistir dela e criar outra, use **Esquecer a playlist que parou**: ela continua no YouTube com o que já entrou.
 
 ## Testes
-A seleção, a leitura paginada, o histórico guardado, os limites de mês, a montagem da playlist, a conferência do Client ID, a lista aberta e o script em Python têm testes com dados inventados (Node 18 ou mais novo; os do script também precisam do `python3` e são pulados sem ele):
+A seleção, a leitura paginada, o histórico guardado, os limites de mês, a montagem da playlist, a conferência dos vídeos, a conferência do Client ID, a lista aberta e o script em Python têm testes com dados inventados (Node 18 ou mais novo; os do script também precisam do `python3` e são pulados sem ele):
 ```bash
 TZ=America/Sao_Paulo node --test tests/*.test.cjs
 ```
@@ -87,9 +105,9 @@ Com o histórico no ListenBrainz (com o arquivo do Last.fm, siga [este passo a p
 1. Digite o usuário do ListenBrainz e clique em **Usar este usuário** (ou **Entrar com MusicBrainz**, se o botão aparecer).
 2. Cole o seu Client ID do Google (só na primeira vez em cada navegador).
 3. Arraste as alças da barra, ou escolha o mês e o ano nas listas, e clique em **Encontrar músicas esquecidas**. Na primeira vez o app lê o histórico e mostra o progresso.
-4. Ajuste a quantidade e as escutas recentes permitidas, se quiser, confira a lista, **Entre com Google** e clique em **Criar playlist com estas músicas**. Aparece o link para abrir no YouTube Music.
+4. Ajuste a quantidade e as escutas recentes permitidas, se quiser, confira a lista, **Entre com Google**, escreva o nome de uma playlist sua se quiser adicionar nela, e clique em **Criar playlist com estas músicas** ou **Adicionar à playlist**. Aparece o link para abrir no YouTube Music.
 
-**Apagar dados deste navegador** limpa o usuário, o Client ID do Google, todo o histórico guardado, os vídeos já achados e a playlist que parou no meio, e revoga o token do Google. As playlists já criadas continuam no YouTube.
+**Apagar dados deste navegador** limpa o usuário, o Client ID do Google, todo o histórico guardado, os vídeos já conferidos, a situação das músicas e a playlist que parou no meio, e revoga o token do Google. As playlists já criadas continuam no YouTube.
 
 ## Modo demonstração
 Abra https://phms.github.io/forgotten-tracks/?demo para testar a página com um histórico inventado, sem chamar o ListenBrainz.
@@ -140,6 +158,3 @@ O arquivo JSON com o histórico completo do Last.fm foi obtido em 01/01/2027 nes
 Para extração incremental de um período específico, usar https://mainstream.ghan.nl/export.html
 
 O app não abre esses arquivos direto, só a lista gravada pelo script. Eles não estão neste repositório, e o `.gitignore` deixa de fora todo `.json`, para que um histórico ou uma lista não suba por engano.
-
-## Próximos passos
-- Reaproveitar uma playlist existente em vez de criar uma nova a cada vez.

@@ -3,11 +3,29 @@ const test = require('node:test');
 const assert = require('node:assert');
 require('../selection.js');
 const playlist = require('../playlist.js');
-const { estimate } = playlist;
+const estimate = (tracks, videoCache, o) => playlist.estimate(tracks, finderOf({ videoCache }), o);
 
 // Relógio falso: as esperas entre chamadas não gastam tempo de verdade.
 function clock() { let t = 0; const waits = []; return { waits, now: () => t, sleep: async (ms) => { waits.push(ms); t += ms; } }; }
-const buildPlaylist = (o) => playlist.buildPlaylist({ ...clock(), ...o });
+
+// Achador falso em cima da busca do YouTube falso e de um cache chave -> id (o de verdade tem testes em videos.test.cjs).
+const { textKey } = require('../selection.js');
+const { judge } = require('../matcher.js');
+const cacheKey = (t) => textKey(t.artist, t.title);
+const finderOf = ({ yt, videoCache }) => ({
+  prefetch: async () => {},
+  needsSearch: (t) => !t.youtubeId && !videoCache.get(cacheKey(t)),
+  rememberedIds: (t) => new Set([t.youtubeId, videoCache.get(cacheKey(t))].filter(Boolean)),
+  check: (t, item) => (item.title ? judge(t, item) : { verdict: 'no', kinds: [], reasons: [] }),
+  async find(t, retry) {
+    let id = t.youtubeId || videoCache.get(cacheKey(t));
+    if (!id) { id = await retry(() => yt.search(t)); if (id && !Array.isArray(id)) videoCache.set(cacheKey(t), id); }
+    return Array.isArray(id) ? { options: id } : id ? { video: { videoId: id } } : { options: [] };
+  },
+  drop: (t) => videoCache.set(cacheKey(t), ''),
+});
+const withFinder = ({ videoCache = mkCache(), ...o }) => ({ ...o, finder: o.finder || finderOf({ yt: o.yt, videoCache }) });
+const buildPlaylist = (o) => playlist.buildPlaylist({ ...clock(), ...withFinder(o) });
 
 const mkCache = (init = {}) => { const m = new Map(Object.entries(init)); return { get: (k) => m.get(k), set: (k, v) => m.set(k, v), m }; };
 const track = (i, extra = {}) => ({ artist: 'A', title: `Song ${i}`, ...extra });
@@ -22,7 +40,7 @@ function fakeYt({ units = 10000, searches = 100, notFound = [] } = {}) {
     calls, playlists,
     get units() { return units; },
     async createPlaylist() { spend(50); calls.create++; const id = `PL${playlists.size + 1}`; playlists.set(id, []); return id; },
-    async listVideoIds(id) { spend(1); calls.list++; return playlists.get(id).slice(); },
+    async listItems(id) { spend(1); calls.list++; return playlists.get(id).map((videoId) => ({ videoId })); },
     async search(t) { if (searches <= 0) throw quota(); searches--; calls.search++; return notFound.includes(t.title) ? '' : `vid_${t.title.replace(/\W/g, '')}`.padEnd(11, 'x').slice(0, 11); },
     async addItem(id, v) { spend(50); calls.add++; playlists.get(id).push(v); },
   };
@@ -33,7 +51,7 @@ test('estimativa: vídeo conhecido não gasta busca', () => {
   const cache = mkCache({ [require('../selection.js').textKey('A', 'Song 10')]: 'zzzzzzzzzzz' });
   assert.deepStrictEqual(
     { ...estimate(tracks, cache), dailyUnits: undefined, dailySearches: undefined },
-    { units: 50 + 50 * 50, searches: 39, dailyUnits: undefined, dailySearches: undefined });
+    { units: 50 + 50 * 50 + 39, searches: 39, dailyUnits: undefined, dailySearches: undefined });
 });
 
 test('cria a playlist com 50, usa o vídeo do ListenBrainz e guarda os achados', async () => {
@@ -112,10 +130,14 @@ function flakyYt(fail = () => null) {
     n, playlists,
     createPlaylist: (title, description) => op('create', () => { const id = `PL${playlists.size + 1}`; playlists.set(id, { id, title, description, publishedAt: '2027-01-02T20:00:00Z', items: [] }); return id; }),
     listMine: () => op('mine', () => [...playlists.values()].map(({ items, ...p }) => ({ ...p, count: items.length }))),
-    listVideoIds: (id) => op('list', () => playlists.get(id).items.slice()),
+    listItems: (id) => op('list', () => playlists.get(id).items.map((videoId) => (typeof videoId === 'string' ? { videoId } : videoId))),
     hasVideo: (id, v) => op('has', () => playlists.get(id).items.includes(v)),
     search: (t) => op('search', () => `v_${t.title}`),
     addItem: (id, v) => op('add', () => { playlists.get(id).items.push(v); }),
+    removeItem: (itemId) => op('remove', () => {
+      for (const p of playlists.values()) { const i = p.items.findIndex((x) => x.itemId === itemId); if (i >= 0) { p.items.splice(i, 1); return; } }
+      throw err(404, 'playlistItemNotFound');
+    }),
   };
 }
 const build = (o) => buildPlaylist({ videoCache: mkCache(), title: 'T', description: `x ${SIGNATURE}`, ...o });
@@ -242,11 +264,216 @@ test('acha a playlist já começada pelo nome e pela assinatura do app, e diz qu
   await yt.createPlaylist('T', 'feita à mão');                 // mesmo nome, outra origem
   await yt.createPlaylist('Outro período', `x ${SIGNATURE}`);
   const empty = await yt.createPlaylist('T', `x ${SIGNATURE}`);
-  const found = await findStarted({ yt, title: 'T', tracks, videoCache: cache, ...clock() });
+  const found = await findStarted({ yt, title: 'T', tracks, finder: finderOf({ yt, videoCache: cache }), ...clock() });
   assert.deepStrictEqual(found.map((f) => [f.id, f.count, f.matches]), [[mine, 2, 2], [empty, 0, 0]]);
   const r = await build({ tracks, yt, videoCache: cache, pending: { playlistId: mine } });
   assert.strictEqual(r.skipped, 2);
   assert.strictEqual(r.added, 2);
   assert.strictEqual(yt.n.search, 1, 'só busca a que ainda não tinha vídeo');
   assert.deepStrictEqual(yt.playlists.get(mine).items, [0, 1, 2, 3].map((i) => `v_Song ${i}`));
+});
+
+// ---------- o que já entrou, música a música, e playlist escolhida pelo nome ----------
+const { trackStatuses, startRecord, markTrack, findByName } = playlist;
+
+test('avisa o resultado de cada música: adicionada, já estava ou não encontrada', async () => {
+  const yt = flakyYt();
+  const id = await yt.createPlaylist('T', '');
+  await yt.addItem(id, 'v_Song 1');
+  const search = yt.search;
+  yt.search = (t) => (t.title === 'Song 2' ? '' : search(t));
+  const seen = [];
+  await build({ tracks: list(4), yt, pending: { playlistId: id }, onTrack: (t, status) => seen.push(`${t.title}:${status}`) });
+  assert.deepStrictEqual(seen, ['Song 0:added', 'Song 1:added', 'Song 2:missing', 'Song 3:added']);
+});
+
+test('música que já está na playlist com outro vídeo não entra de novo nem gasta busca', async () => {
+  const yt = flakyYt();
+  const id = await yt.createPlaylist('T', '');
+  yt.playlists.get(id).items.push(
+    { videoId: 'outro1', title: 'Let It Be (Remastered 2009)', channel: 'The Beatles - Topic' },
+    { videoId: 'outro2', title: 'Nina Simone - Sinnerman (Live)', channel: 'Fã' },
+    { videoId: 'outro3', title: 'Blue Lantern', channel: 'Invented Band - Topic' });
+  const tracks = [{ artist: 'Beatles', title: 'Let It Be' }, { artist: 'Nina Simone', title: 'Sinnerman' }, { artist: 'Invented Band', title: 'Blue Window' }];
+  const r = await build({ tracks, yt, pending: { playlistId: id } });
+  assert.deepStrictEqual([r.skipped, r.added, yt.n.search], [2, 1, 1]);
+});
+
+test('situação de cada música da lista', () => {
+  const tracks = list(4);
+  const s = (o) => trackStatuses({ tracks, list: 'L', records: [], pending: null, videoCache: mkCache(), ...o });
+  assert.deepStrictEqual(s({}), ['', '', '', ''], 'sem playlist, sem marca');
+  let records = startRecord([], { playlistId: 'P', title: 'T', list: 'L' });
+  assert.deepStrictEqual(s({ records }), ['left', 'left', 'left', 'left']);
+  markTrack(records[0], tracks[0], 'added');
+  markTrack(records[0], tracks[1], 'missing');
+  assert.deepStrictEqual(s({ records }), ['added', 'missing', 'left', 'left']);
+  assert.deepStrictEqual(s({ records, list: 'Outra' }), ['', '', '', ''], 'outra lista não herda');
+  // outra playlist para a mesma lista: vale a mais nova; voltar à primeira recupera o que ela tinha
+  records = startRecord(records, { playlistId: 'P2', title: 'T', list: 'L' });
+  assert.deepStrictEqual(s({ records }), ['left', 'left', 'left', 'left']);
+  records = startRecord(records, { playlistId: 'P', title: 'T', list: 'L' });
+  assert.deepStrictEqual(s({ records }), ['added', 'missing', 'left', 'left']);
+  assert.strictEqual(records.length, 2);
+  for (let i = 0; i < 60; i++) records = startRecord(records, { playlistId: `X${i}`, title: 'T', list: `L${i}` });
+  assert.ok(records.length <= 40, 'guarda só as mais recentes');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(records)), records);
+});
+
+test('progresso guardado pela versão anterior: o que não está entre as que faltam já tinha entrado', () => {
+  const key = (i) => require('../selection.js').textKey('A', `Song ${i}`);
+  const tracks = list(5);
+  const videoCache = mkCache({ [key(0)]: 'v0', [key(1)]: 'v1', [key(3)]: 'v3' });
+  const pending = { playlistId: 'P', title: 'L', tracks: tracks.slice(3) }; // sem "list", como era salvo
+  const s = (o) => trackStatuses({ tracks, list: 'L', records: [], pending, videoCache, ...o });
+  assert.deepStrictEqual(s({}), ['added', 'added', 'missing', 'left', 'left']);
+  // continuou sem abrir a lista: o registro começa só com as que faltavam, mas sabe o que a playlist já tinha
+  const records = startRecord([], { playlistId: 'P', title: 'L', list: 'L', before: true });
+  records[0].had = ['v0', 'v1'];
+  markTrack(records[0], tracks[3], 'added');
+  markTrack(records[0], tracks[4], 'added');
+  assert.deepStrictEqual(s({ records, pending: null }), ['added', 'added', 'missing', 'added', 'added']);
+});
+
+test('acha a playlist pelo nome exato; se não achar, sugere parecidas', async () => {
+  const yt = flakyYt();
+  for (const t of ['Metal', 'Metal', 'Canções', 'metal antigo']) await yt.createPlaylist(t, '');
+  const find = (name) => findByName({ yt, name, ...clock() });
+  assert.deepStrictEqual((await find(' Canções '.normalize('NFD'))).matches.map((p) => p.id), ['PL3']);
+  assert.deepStrictEqual((await find('Metal')).matches.map((p) => p.id), ['PL1', 'PL2']);
+  assert.deepStrictEqual(await find('cancoes'), { matches: [], similar: ['Canções'] });
+  assert.deepStrictEqual(await find('Nada disso'), { matches: [], similar: [] });
+});
+
+test('playlist em que não dá para adicionar, ou cheia: para e diz o que fazer', async () => {
+  for (const [reason, kind] of [['playlistItemsNotAccessible', 'readonly'], ['playlistOperationUnsupported', 'readonly'], ['playlistContainsMaximumNumberOfVideos', 'full']]) {
+    const yt = flakyYt((op) => (op === 'add' ? { error: err(403, reason) } : null));
+    const id = await yt.createPlaylist('T', '');
+    const r = await build({ tracks: list(2), yt, pending: { playlistId: id } });
+    assert.strictEqual(r.stopped.kind, kind);
+    assert.match(explainStop(r.stopped, 2), /outra playlist/);
+  }
+});
+
+test('avisa o que a playlist já tinha antes de começar', async () => {
+  const yt = flakyYt();
+  const id = await yt.createPlaylist('T', '');
+  await yt.addItem(id, 'x1');
+  const had = [];
+  await build({ tracks: list(1), yt, pending: { playlistId: id }, onPresent: (items) => had.push(...items.map((i) => i.videoId)) });
+  assert.deepStrictEqual(had, ['x1']);
+});
+
+// ---------- em dúvida, conferência da playlist e troca do que está errado ----------
+const { checkPlaylist, replaceWrong, applyCheck } = playlist;
+const item = (videoId, title, channel, itemId = `i_${videoId}`) => ({ itemId, videoId, title, channel });
+
+test('música em dúvida não entra: fica para a pessoa escolher, e o resto segue', async () => {
+  const yt = flakyYt();
+  const search = yt.search;
+  yt.search = (t) => (t.title === 'Song 1' ? [{ videoId: 'a' }, { videoId: 'b' }] : search(t));
+  const seen = [];
+  const r = await build({ tracks: list(3), yt, onTrack: (t, s) => seen.push(s) });
+  assert.deepStrictEqual(seen, ['added', 'review', 'added']);
+  assert.deepStrictEqual(r.review.map((t) => t.title), ['Song 1']);
+  assert.deepStrictEqual(r.missing, []);
+  assert.deepStrictEqual(yt.playlists.get('PL1').items, ['v_Song 0', 'v_Song 2']);
+});
+
+test('vídeo errado que já está na playlist não conta como a música: a certa entra', async () => {
+  const yt = flakyYt();
+  const id = await yt.createPlaylist('T', '');
+  yt.playlists.get(id).items.push(item('velho', 'Another Thing', 'A - Topic'));
+  const finder = { ...finderOf({ yt, videoCache: mkCache() }), rememberedIds: () => new Set(['velho']) };
+  const r = await build({ tracks: list(1), yt, finder, pending: { playlistId: id } });
+  assert.deepStrictEqual([r.added, r.skipped], [1, 0]);
+});
+
+test('conferência: certas, duvidosas, erradas, faltando, fora do ar, repetidas e de fora da lista', () => {
+  const tracks = [...list(5), { artist: 'B', title: 'Blue Night' }];
+  const videoCache = mkCache({ [cacheKey(track(2))]: 'err' });
+  const items = [
+    item('ok0', 'Song 0', 'A - Topic'), item('live1', 'Song 1 (Live)', 'A - Topic'), item('err', 'Other Name', 'A - Topic'),
+    item('dead', 'Deleted video', ''), item('ok0', 'Song 0', 'A - Topic', 'i_rep'), item('mine', 'My Own Song', 'C - Topic'),
+    item('cov', 'Blue Night', 'Z - Topic'),
+  ];
+  const r = checkPlaylist({ tracks, items, finder: finderOf({ videoCache }) });
+  assert.deepStrictEqual(r.right.map((x) => [x.track.title, x.item.itemId]), [['Song 0', 'i_ok0']]);
+  assert.deepStrictEqual(r.doubt.map((x) => [x.track.title, x.item.videoId]), [['Song 1', 'live1']]);
+  assert.match(r.doubt[0].reasons.join(), /ao vivo/);
+  // errada: o app a tinha posto para esta música (sure), ou tem o mesmo título e outro artista (só suspeita)
+  assert.deepStrictEqual(r.wrong.map((x) => [x.track.title, x.item.videoId, x.ours]), [['Song 2', 'err', true], ['Blue Night', 'cov', false]]);
+  assert.deepStrictEqual(r.missing.map((t) => t.title), ['Song 2', 'Song 3', 'Song 4', 'Blue Night']);
+  assert.deepStrictEqual(r.gone.map((i) => i.videoId), ['dead']);
+  assert.deepStrictEqual(r.repeated.map((i) => i.itemId), ['i_rep']);
+  assert.deepStrictEqual(r.others.map((i) => i.videoId), ['mine']);
+});
+
+test('conferência: o erro continua apontado depois que a certa entrou', () => {
+  const videoCache = mkCache({ [cacheKey(track(0))]: 'err' });
+  const r = checkPlaylist({ tracks: list(1), items: [item('err', 'Other Name', 'A - Topic'), item('ok', 'Song 0', 'A - Topic')], finder: finderOf({ videoCache }) });
+  assert.deepStrictEqual(r.wrong.map((x) => x.item.videoId), ['err']);
+  assert.deepStrictEqual(r.missing, []);
+});
+
+test('conferência: o vídeo de uma música da lista nunca é dado como errado por causa de outra', () => {
+  const videoCache = mkCache({ [cacheKey(track(0))]: 'x' });
+  const r = checkPlaylist({ tracks: list(2), items: [item('x', 'Song 1', 'A - Topic')], finder: finderOf({ videoCache }) });
+  assert.deepStrictEqual(r.wrong, []);
+  assert.deepStrictEqual(r.missing.map((t) => t.title), ['Song 0']);
+});
+
+test('a conferência atualiza a situação de cada música', () => {
+  const tracks = list(5);
+  const records = startRecord([], { playlistId: 'P', title: 'T', list: 'L', before: true });
+  records[0].had = ['x'];
+  markTrack(records[0], tracks[3], 'review');
+  markTrack(records[0], tracks[4], 'missing');
+  applyCheck(records[0], { right: [{ track: tracks[0] }], doubt: [{ track: tracks[1] }], wrong: [{ track: tracks[2], ours: true }], missing: [tracks[2], tracks[3], tracks[4]] });
+  assert.deepStrictEqual(trackStatuses({ tracks, list: 'L', records, pending: null, videoCache: mkCache() }), ['added', 'added', 'wrong', 'review', 'missing']);
+});
+
+test('troca: primeiro entra a certa, depois sai a errada; sem a certa, a errada fica', async () => {
+  const yt = flakyYt();
+  const id = await yt.createPlaylist('T', '');
+  const bad = [item('e0', 'Zeta', 'A - Topic'), item('e1', 'Eta', 'A - Topic'), item('e2', 'Iota', 'A - Topic')];
+  yt.playlists.get(id).items.push(...bad, item('ok2', 'Song 2', 'A - Topic'));
+  const search = yt.search;
+  yt.search = (t) => (t.title === 'Song 1' ? [{ videoId: 'talvez' }] : search(t));
+  const finder = finderOf({ yt, videoCache: mkCache() });
+  const wrong = list(3).map((t, i) => ({ track: t, item: bad[i] }));
+  const r = await replaceWrong({ playlistId: id, wrong, yt, finder, ...clock() });
+  assert.deepStrictEqual(r.removed.map((w) => w.item.videoId), ['e0', 'e2']);
+  assert.deepStrictEqual(r.review.map((t) => t.title), ['Song 1']);
+  assert.deepStrictEqual(yt.playlists.get(id).items.map((x) => x.videoId || x), ['e1', 'ok2', 'v_Song 0']);
+});
+
+test('troca: remoção que já valeu conta como feita; cota no meio devolve o que parou', async () => {
+  const run = async (fail) => {
+    const yt = flakyYt(fail);
+    const id = await yt.createPlaylist('T', '');
+    const bad = [item('e0', 'Zeta', 'A - Topic'), item('e1', 'Eta', 'A - Topic')];
+    yt.playlists.get(id).items.push(...bad);
+    const r = await replaceWrong({ playlistId: id, wrong: list(2).map((t, i) => ({ track: t, item: bad[i] })), yt, finder: finderOf({ yt, videoCache: mkCache() }), ...clock() });
+    return { r, items: yt.playlists.get(id).items.map((x) => x.videoId || x) };
+  };
+  const a = await run((op, k) => (op === 'remove' && k === 1 ? { error: network(), applied: true } : null));
+  assert.strictEqual(a.r.removed.length, 2);
+  assert.deepStrictEqual(a.items, ['v_Song 0', 'v_Song 1']);
+  const b = await run((op, k) => (op === 'add' && k === 2 ? { error: err(403, 'quotaExceeded') } : null));
+  assert.deepStrictEqual([b.r.stopped.kind, b.r.removed.length], ['quota', 1]);
+  assert.deepStrictEqual(b.items, ['e1', 'v_Song 0']);
+  const c = await run((op) => (op === 'remove' ? { error: err(403, 'quotaExceeded') } : null));
+  assert.deepStrictEqual([c.r.stopped.kind, c.r.removed.length], ['quota', 0]);
+});
+
+test('lê a playlist até aparecer o que acabou de entrar', async () => {
+  const yt = flakyYt();
+  const id = await yt.createPlaylist('T', '');
+  let reads = 0;
+  yt.listItems = async () => (++reads < 3 ? [] : [item('v1', 'Song 1', 'A')]);
+  const r = await playlist.readPlaylist({ yt, playlistId: id, expect: 1, ...clock() });
+  assert.deepStrictEqual([reads, r.length], [3, 1]);
+  reads = -50;
+  assert.deepStrictEqual(await playlist.readPlaylist({ yt, playlistId: id, expect: 1, ...clock() }), [], 'não espera para sempre');
 });

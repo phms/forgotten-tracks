@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#3c2f7e">
-  <link rel="stylesheet" href="style.css?v=20">
+  <link rel="stylesheet" href="style.css?v=21">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -105,6 +105,7 @@
       <p id="readError" class="notice" role="alert" hidden><span id="readErrorMsg"></span> <button id="resumeRead">Continuar a leitura</button></p>
       <p id="countNotice" class="notice" hidden><span id="countNoticeMsg"></span> <button id="rereadAll" class="secondary">Reler tudo</button></p>
       <p class="hint"><span id="cacheInfo"></span> <button id="forgetHistory" class="secondary" hidden>Apagar histórico guardado</button></p>
+      <p id="tracksStatus" class="summary" hidden></p>
       <ol id="tracks" class="tracks" hidden></ol>
     </section>
 
@@ -112,32 +113,41 @@
       <h2>3. Lista aberta</h2>
       <p id="listInfo"></p>
       <button id="closeList" class="secondary">Fechar a lista</button>
+      <p id="listStatus" class="summary" hidden></p>
       <ol id="listTracks" class="tracks"></ol>
     </section>
 
     <section id="playlistBox" hidden>
       <h2>4. Playlist no YouTube Music</h2>
       <button id="googleLogin">Entrar com Google</button>
+      <div id="destBox">
+        <label for="destName">Nome exato de uma playlist sua, para adicionar nela. Vazio: cria uma nova.</label>
+        <input id="destName" type="text" maxlength="150" autocomplete="off" placeholder="Criar uma nova">
+      </div>
       <p id="ytEstimate" class="hint"></p>
       <button id="createPlaylist" disabled>Criar playlist com estas músicas</button>
+      <button id="checkPlaylist" class="secondary" hidden>Conferir a playlist</button>
       <button id="discardPending" class="secondary" hidden>Esquecer a playlist que parou</button>
       <div id="foundBox" class="notice" hidden></div>
       <p id="ytProgress" class="hint" aria-live="polite"></p>
       <div id="result" class="card" hidden></div>
+      <div id="checkBox" class="notice" hidden></div>
     </section>
 
     <button id="clearAll" class="secondary">Apagar dados deste navegador</button>
     <pre id="log" aria-live="polite"></pre>
   </main>
-  <script src="config.js?v=20"></script>
-  <script src="selection.js?v=20"></script>
-  <script src="listenbrainz.js?v=20"></script>
-  <script src="history.js?v=20"></script>
-  <script src="period.js?v=20"></script>
-  <script src="rangeslider.js?v=20"></script>
-  <script src="playlist.js?v=20"></script>
-  <script src="clientid.js?v=20"></script>
-  <script src="tracklist.js?v=20"></script>
-  <script src="app.js?v=20"></script>
+  <script src="config.js?v=21"></script>
+  <script src="selection.js?v=21"></script>
+  <script src="listenbrainz.js?v=21"></script>
+  <script src="history.js?v=21"></script>
+  <script src="period.js?v=21"></script>
+  <script src="rangeslider.js?v=21"></script>
+  <script src="matcher.js?v=21"></script>
+  <script src="videos.js?v=21"></script>
+  <script src="playlist.js?v=21"></script>
+  <script src="clientid.js?v=21"></script>
+  <script src="tracklist.js?v=21"></script>
+  <script src="app.js?v=21"></script>
 </body>
 </html>
