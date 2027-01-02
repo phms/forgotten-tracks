@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Forgotten Tracks: a browser-only static web app. It reads a user's ListenBrainz history, picks the tracks they played most in a chosen period and rarely or never since, and creates a private YouTube Music playlist with them. Plain HTML/CSS/JS: no build step, dependencies, `package.json`, linter or backend. `forgotten_tracks.py` is a local companion script (Python 3.8+, standard library only) that does the selection from a Last.fm export and writes a small list the app can open instead of using ListenBrainz. `README.md` (pt-BR) describes the behaviour in detail; update it when behaviour changes. UI text is pt-BR.
+Forgotten Tracks: a browser-only static web app. It reads a user's ListenBrainz history (or opens a list made from a Last.fm export, see below), picks the tracks they played most in a chosen period and rarely or never since, and creates a private YouTube Music playlist with them. Plain HTML/CSS/JS: no build step, dependencies, `package.json`, linter or backend. `forgotten_tracks.py` is a local companion script (Python 3.8+, standard library only) that does the selection from a Last.fm export and writes a small list the app can open instead of using ListenBrainz. `README.md` (pt-BR) describes the behaviour in detail; update it when behaviour changes. UI text is pt-BR.
 
 ## Commands
 
@@ -33,7 +33,7 @@ Scripts and the stylesheet are loaded with `?v=N` in `index.html`. When changing
 
 ## Architecture
 
-Classic scripts, not ES modules. Every file except `config.js` and `app.js` is an IIFE that attaches its API to `window`; those with tests also export through `module.exports`. Load order in `index.html` matters, and a new file needs a `<script>` tag there.
+Classic scripts, not ES modules. Every file except `config.js` and `app.js` is an IIFE that attaches its API to `window`; all but `rangeslider.js`, which has no tests, also export through `module.exports`. Load order in `index.html` matters, and a new file needs a `<script>` tag there.
 
 - `history.js` and `playlist.js` read `root.ForgottenSelection` as a global, so their tests must `require('../selection.js')` first.
 - `app.js` is the only file that wires things together: DOM, `state`, OAuth, `localStorage`, the YouTube calls (`ytOps`) and the demo client. It has no tests; the other modules take their dependencies as arguments (`fetchImpl`, `sleep`, `store`, `client`, `yt`) so they can be tested with fakes. Keep new logic in those modules.
@@ -57,7 +57,7 @@ Invariants that span files:
 
 - The CSP in `index.html` allows only same-origin scripts and styles plus Google login, with no inline scripts or styles. A new external host must be added to it.
 - Text from ListenBrainz and from an opened list file is untrusted: insert it with `textContent`, never as HTML.
-- Everything in `config.js` is public by design, including `musicbrainzClientSecret` (MusicBrainz does not treat it as secret for public apps).
+- Everything in `config.js` is public by design, including `musicbrainzClientSecret` (MusicBrainz does not treat it as secret for public apps). Both MusicBrainz values are empty today, so the login button is hidden and the page asks for the ListenBrainz user name.
 - **No Google Client ID in the repository.** Each user creates their own and pastes it in the page (step 2, `#googleIdBox`); `clientid.js` validates it and it lives only in `localStorage` (`lb-ytmusic-config`). Do not add a built-in fallback, and never commit or log a real ID. The page guide and the README list the same steps: keep them in sync.
 - **Public repository: no real listening history.** `.gitignore` excludes every `*.json` so an export or a list is not committed by accident. Tests use invented data only.
 - New browser storage must also be cleared in `clearAll()` ("Apagar dados deste navegador").
